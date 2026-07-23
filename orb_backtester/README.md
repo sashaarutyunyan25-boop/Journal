@@ -1,4 +1,4 @@
-# ORB Backtester — Nasdaq-100 (NQ / NAS100), 5-minute bars
+# ORB Backtester — Nasdaq-100 (NQ / NAS100), 15-minute bars
 
 An **honest** backtester for the Opening Range Breakout strategy. The goal is
 not an impressive number — it is a truthful one. If the strategy has no edge,
@@ -8,70 +8,52 @@ the report says so, loudly, and applies pre-committed kill criteria.
 
 ```bash
 pip install -r requirements.txt
-python orb_backtester.py                        # baseline 15m, as specified
-python orb_backtester.py --refresh              # re-download fresh data
-python orb_backtester.py --interval 5m          # switch timeframe
-python orb_backtester.py --interval 1h --range 730d   # large ~600-trade sample
+python orb_backtester.py                        # 15m, 865-trade multi-year run
+python orb_backtester.py --interval 5m          # switch timeframe (live 60d)
+python orb_backtester.py --interval 1h --range 730d   # 1h ~600-trade sample
 python orb_backtester.py --csv my_nq.csv        # use your own bars
+python fetch_dukascopy.py --from 2020 --to 2026 # rebuild the multi-year 15m CSV
 ```
 
-Outputs (named per timeframe so runs don't clobber each other): a full report
-to stdout, `output/trades_<tf>.csv` (per-trade log), and
-`output/equity_curve_<tf>.png` (equity + drawdown plot).
+By default the 15m run uses the **committed multi-year sample**
+(`data/ndx_15m_dukascopy.csv`, 865 trades over 2020–2026). Pass `--refresh` to
+use the live 60-day Yahoo feed instead. Outputs are named per timeframe so runs
+don't clobber each other: a full report to stdout, `output/trades_<tf>.csv`
+(per-trade log), and `output/equity_curve_<tf>.png` (equity + drawdown plot).
 
-## The result (baseline run, 15-minute timeframe)
+## The result — 15m, 865 trades, 6.5 years (2020–2026)
 
-**REJECT.** The strategy has no edge under realistic costs.
+**REJECT.** On a large, multi-year sample the strategy has **no reliable edge**
+under realistic costs — a wafer-thin gross edge that costs eat to nothing.
 
-| Metric | Strategy (15m) | Nasdaq-100 buy & hold |
-|---|---|---|
-| Trades | 60 | — |
-| Win rate | 46.7% | — |
-| Profit factor | **0.65** | — |
-| Expectancy / trade | **−$156** | — |
-| Net profit | −9.35% | +6.41% |
-| Annualised return | −34% | +30% |
-| Max drawdown | −10.6% | −7.9% |
-| Return / \|drawdown\| | −3.21 | 3.80 |
-
-(The 5-minute variant is similar: PF 0.70, −8.8% net. Set `interval` in the
-`Config` block to switch; results are cached per timeframe.)
-
-## About trade count (why not 800 here)
-
-The strategy takes **one trade per session**, so N trades needs N trading
-days. Free, no-key intraday data (Yahoo) is **capped at ~60 days for all
-sub-hourly intervals including 15m** — older requests return HTTP 422 — so at
-most ~60 trades are possible from the auto-downloader. Reaching **~800 trades
-needs ~3.2 years of 15-minute bars**, which no free/no-key source provides.
-Fabricating or resampling that data would be exactly the kind of dishonesty
-this project exists to avoid.
-
-To run the full 800-trade sample **at 15m**, supply your own multi-year export:
-
-```bash
-python orb_backtester.py --csv nq_15m_3y.csv   # columns: timestamp,open,high,low,close
-```
-
-Everything (metrics, sizing, benchmark, verdict) scales to any sample size.
-
-### Large-sample cross-check (1-hour, 606 trades, ~3 years)
-
-The only *free* way to get a large sample right now is Yahoo's 730-day **1-hour**
-window (`--interval 1h --range 730d`). This isn't the 15m ORB — the opening
-range becomes the first 1-hour bar — but with **606 trades** it turns the
-verdict from "small-sample" into a statistically solid one, and it's the
-closest honest thing to the requested ~800 trades without paid/keyed data:
-
-| Metric | 1h baseline | 1h @ 2× slippage | Nasdaq B&H |
+| Metric | Strategy 15m | @ 2× slippage | Nasdaq-100 buy & hold |
 |---|---|---|---|
-| Trades | 606 | 606 | — |
-| Win rate | 53.1% | 52.3% | — |
-| Profit factor | **1.03** | **0.97** | — |
-| Expectancy / trade | +$6.65 | **−$6.29** | — |
-| Net profit | +4.0% | −3.8% | +92% |
-| Annualised | 1.4% | −1.3% | 25% |
-| Max drawdown | −8.8% | −11.1% | −23% |
+| Trades | 865 | 865 | — |
+| Win rate | 57.9% | 56.8% | — |
+| Profit factor | **1.07** | **1.00** | — |
+| Expectancy / trade | +$25.70 | **+$0.34** | — |
+| Net profit | +22.2% | +0.3% | +231% |
+| Annualised | 3.1% | 0.05% | 20.1% |
+| Max drawdown | −10.3% | −15.8% | −36.9% |
+| Return / \|drawdown\| | 0.30 | 0.00 | 0.54 |
+
+Verdict — three of four pre-committed kill criteria fail:
+
+- ❌ Profit factor 1.07 < 1.2
+- ❌ Loses to Nasdaq buy-and-hold risk-adjusted (0.30 vs 0.54)
+- ❌ Max drawdown 10.3% breaches a ~10% prop limit
+- ✅ "Survives" 2× slippage — but only by collapsing to **profit factor 1.001
+  and +0.3% total over 6.5 years**, i.e. exactly breakeven
+
+The strategy makes **3.1%/yr while simply holding the index makes 20%/yr**. It
+looks less bad on drawdown only because 2020/2022 hammered buy-and-hold — but
+on the return-per-unit-of-drawdown that matters, it still loses. Double the
+slippage and the entire 6.5-year profit vanishes. That cost-fragility is the
+tell: **there is no edge here, just noise inside the spread.**
+
+(Smaller-sample cross-checks agree: the live 60-day 15m Yahoo window gives PF
+0.65; the 606-trade 1h/730d Yahoo window gives PF 1.03 → 0.97 at 2× slippage.
+Every sample size lands in the same place — no edge.)
 
 This is the cleanest demonstration of the project's thesis — *"a real edge
 survives higher costs; a fake one dies."* The apparent baseline edge (PF 1.03)
@@ -81,26 +63,25 @@ still returns 1.4%/yr versus 25%/yr for simply holding the index. **REJECT.**
 (The equity curve is a noisy meander around breakeven — the hallmark of no
 edge, not the smooth ramp that would signal a bug.)
 
-All four pre-committed kill criteria fail: profit factor < 1.2, loses to
-buy-and-hold on a risk-adjusted basis, drawdown breaches a ~10% prop limit, and
-it does not survive doubled slippage (PF 0.68). Exit mix: 40% take-profit,
-45% stop, 15% timeout.
-
-**Why it loses (structural, not bad luck):** the take-profit is `1.0 × R` (the
+**Why it's marginal (structural):** the take-profit is `1.0 × R` (the
 opening-range size), but the stop is the *full opposite side* of the range —
 which sits **more** than `1R` away from an entry that only triggers *after*
-price has already closed beyond the range. So average risk (~65–180 pts) is
-larger than average reward (~R). A ~1:1.3 risk/reward with a ~48% hit rate is a
-losing system before costs, and costs push it further under. This is a real
-property of the rules, and exactly the kind of "boring, negative" answer the
-project was built to surface.
+price has already closed beyond the range. So average risk is larger than
+average reward (~R). The 57.9% win rate roughly offsets that unfavourable
+payoff to produce a tiny gross edge — but "tiny gross edge" is precisely what
+realistic costs are designed to expose. Commission + slippage total ~22% of
+equity over the run at 1× and ~42% at 2×; doubling slippage erases the entire
+6.5-year profit. An edge that lives or dies on the size of the spread is not an
+edge.
 
 ## Why this is believable, not a bug
 
 Per the brief, a suspiciously good result (200%+, 70%+ win rate, smooth curve)
-would mean a bug. This result is the opposite: ~48% win rate, PF < 1, a
-grinding-down equity curve. It passes the smell test for realism. The math was
-also hand-audited (see the first trade in `output/trades.csv`).
+would mean a bug. This is the opposite: a 57.9% win rate, PF ~1.07, and a choppy
+equity curve full of painful drawdowns that ends the run in a −10% hole. It
+under-performs simply holding the index by a wide margin. Nothing here looks
+too good — it passes the smell test for realism, and the trade math was
+hand-audited (see any row in `output/trades_15m.csv`).
 
 ## Methodology & correctness guarantees
 
@@ -119,21 +100,36 @@ also hand-audited (see the first trade in `output/trades.csv`).
 All parameters live in the `Config` dataclass at the top of
 `orb_backtester.py`.
 
-## Data & its limitation (read this)
+## Data sources
 
-Data is the **actual Nasdaq-100 index `^NDX`** pulled from Yahoo Finance
-(15-minute bars by default), regular trading hours only. `^NDX` (~27k–30k) trades at the
-same price scale as NQ futures, so the spec's NQ cost model ($20/point, 0.25
-tick, 1-point slippage) applies directly, and it is literally "the index
-itself" named in the brief.
+Two free, no-key sources, both at NQ price scale:
 
-**Free 5-minute history is capped at ~60 calendar days.** The backtest therefore
-runs on ~60 trading days (~60 trades). That is a **small sample**: the
-annualised figures are extrapolations with high variance and should be read as
-indicative, not statistically firm. The verdict labels a "pass" as *"not yet
-rejected"* rather than *"proven"* for this reason. To evaluate properly, feed a
-multi-year NQ 5-minute export via `--csv` (columns:
-`timestamp,open,high,low,close`; timestamp tz-aware or UTC epoch seconds).
+1. **Dukascopy** (default for 15m) — the "US 100 Tech Index" CFD
+   (`usatechidxusd`), which serves **years** of intraday history. This is what
+   makes the 865-trade, 2020–2026 sample possible. Rebuild it any time with:
+
+   ```bash
+   python fetch_dukascopy.py --from 2020 --to 2026 --out data/ndx_15m_dukascopy.csv
+   ```
+
+   (Requires Node.js; it shells out to the `dukascopy-node` CLI, merges the
+   years, and filters to the NY regular session.)
+
+2. **Yahoo `^NDX`** — the actual Nasdaq-100 index, but sub-hourly history is
+   **capped at ~60 days** (older requests 422). Used for the `--refresh` 15m/5m
+   live run and the 1h/730-day cross-check. `^NDX` (~20k–30k) trades at NQ
+   scale, so the spec's cost model ($20/point, 0.25 tick, 1-point slippage)
+   applies directly.
+
+**Honesty caveats.** The multi-year Dukascopy series is a **CFD bid** proxy for
+NAS100 (not exchange NQ futures), and its index history is **patchy on some
+days** — the 865 trades come from ~1,058 present sessions out of ~1,650 possible
+over the span. Missing sessions shrink the sample but each *present* session is
+internally complete (a full 09:30–16:00 set of 15m bars), so they add noise, not
+directional bias. For a definitive study, feed an exchange-quality multi-year NQ
+export via `--csv` (columns: `timestamp,open,high,low,close`; timestamp tz-aware,
+or UTC epoch seconds/ms). Every metric, cost, and the verdict scale to any
+sample size.
 
 ## Strategy rules implemented (baseline)
 
@@ -151,6 +147,8 @@ multi-year NQ 5-minute export via `--csv` (columns:
 ## Files
 
 - `orb_backtester.py` — the backtester + CONFIG + reporting. Runnable directly.
-- `data_loader.py` — Yahoo 5m fetch, CSV cache, and user-CSV loader.
-- `data/ndx_15m.csv`, `data/ndx_5m.csv` — cached bars (UTC), one per timeframe.
-- `output/trades.csv`, `output/equity_curve.png` — generated outputs.
+- `data_loader.py` — Yahoo fetch, per-timeframe cache, and user-CSV loader.
+- `fetch_dukascopy.py` — builds the multi-year 15m CSV from Dukascopy (Node).
+- `data/ndx_15m_dukascopy.csv` — committed 2020–2026 15m sample (865 trades).
+- `data/ndx_15m.csv`, `data/ndx_5m.csv`, `data/ndx_1h.csv` — Yahoo caches (UTC).
+- `output/trades_<tf>.csv`, `output/equity_curve_<tf>.png` — generated outputs.

@@ -3,16 +3,17 @@
 orb_backtester.py
 =================
 Opening Range Breakout (ORB) backtester for the Nasdaq-100 (NQ / NAS100),
-5-minute bars, New York session.
+configurable timeframe (default 15-minute), New York session.
 
 Purpose: an HONEST expectancy figure. If the strategy has no edge, the report
 says so. A suspiciously good result (200%+ return, 70%+ win rate, smooth equity
 curve) is treated as a bug to be audited, not an edge to be celebrated.
 
 Run:
-    python orb_backtester.py                 # baseline, exactly as specified
-    python orb_backtester.py --refresh       # re-download fresh 5m data
-    python orb_backtester.py --csv my_nq.csv # use your own 5m data
+    python orb_backtester.py                 # 15m, committed multi-year sample
+    python orb_backtester.py --refresh       # live 60-day Yahoo feed instead
+    python orb_backtester.py --interval 1h --range 730d   # 1h cross-check
+    python orb_backtester.py --csv my_nq.csv # use your own bars
 
 Design notes on correctness (audit these):
   * NO LOOKAHEAD. A signal is confirmed only on a bar's CLOSE. The fill happens
@@ -23,11 +24,12 @@ Design notes on correctness (audit these):
     exit. A sensitivity pass doubles slippage to test fragility.
   * NO OPTIMISATION. The baseline config below is run once, as written.
 
-Instrument note:
-  Data is the actual Nasdaq-100 index ^NDX (see data_loader.py) which trades at
-  NQ price scale, so the spec's NQ cost model ($20/pt, 0.25 tick, 1-pt slippage)
-  applies directly. Free 5-minute data is limited to ~60 trading days; that
-  small-sample caveat is printed with the results.
+Instrument / data note:
+  Prices are at NQ scale so the spec's NQ cost model ($20/pt, 0.25 tick, 1-pt
+  slippage) applies directly. The default 15m run uses a committed multi-year
+  Dukascopy sample (~865 trades, 2020-2026); see fetch_dukascopy.py and README.
+  --refresh instead pulls the live Yahoo ^NDX feed, which caps sub-hourly data
+  at ~60 days (a small-sample caveat that is printed with the results).
 """
 
 from __future__ import annotations
@@ -680,10 +682,25 @@ def main():
         cfg.range_str = args.range_str
     os.makedirs(cfg.out_dir, exist_ok=True)
 
+    # Default to the committed multi-year Dukascopy sample when it exists (large,
+    # ~800-trade 15m run out of the box). --csv or --refresh override this.
+    csv = args.csv
+    multiyear = f"data/ndx_{cfg.interval}_dukascopy.csv"
+    if not csv and not args.refresh and os.path.exists(multiyear):
+        csv = multiyear
+        print(f"Using committed multi-year sample: {multiyear}")
+        print("  (pass --refresh to use the live 60-day Yahoo feed instead)")
+
     print(f"Loading {cfg.interval} bars ...")
     bars = load_bars(cfg.symbol, cfg.cache_csv, tz=cfg.tz,
                      interval=cfg.interval, range_str=cfg.range_str,
-                     force_refresh=args.refresh, user_csv=args.csv)
+                     force_refresh=args.refresh, user_csv=csv)
+    # Restrict to the regular NY cash session [09:30, 16:00). Yahoo data is
+    # already RTH-only (no-op); 24h sources like Dukascopy CFDs need this so
+    # the opening range and the forced 16:00 exit are well-defined.
+    bars = bars.between_time(cfg.session_open, cfg.session_close,
+                             inclusive="left")
+
     n_days = bars.index.normalize().nunique()
     print(f"  {len(bars):,} {cfg.interval} bars over {n_days} trading days "
           f"({bars.index.min().date()} -> {bars.index.max().date()})")

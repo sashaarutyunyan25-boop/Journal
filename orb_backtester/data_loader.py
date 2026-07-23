@@ -112,9 +112,11 @@ def _read_csv(path: str, tz: str) -> pd.DataFrame:
     # Accept either a 'timestamp' column or the first column as the index.
     tcol = "timestamp" if "timestamp" in raw.columns else raw.columns[0]
     ts = raw[tcol]
-    # Epoch seconds vs ISO string.
+    # Epoch seconds vs epoch milliseconds vs ISO string.
     if pd.api.types.is_numeric_dtype(ts):
-        idx = pd.to_datetime(ts.values, unit="s", utc=True)
+        # Dukascopy exports ms since epoch (~1.7e12); Yahoo cache is seconds.
+        unit = "ms" if float(ts.iloc[0]) > 1e11 else "s"
+        idx = pd.to_datetime(ts.values, unit=unit, utc=True)
     else:
         idx = pd.to_datetime(ts.values, utc=True)
     idx = pd.DatetimeIndex(idx).tz_convert(tz)
