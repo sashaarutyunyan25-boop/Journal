@@ -654,6 +654,177 @@ def print_period_table(trades: list[Trade], cfg: Config):
 
 
 # =============================================================================
+# Regime analysis
+# =============================================================================
+#
+# Idea: the strategy may be flat overall yet have an edge in specific market
+# conditions (or vice versa). We classify each SESSION into regimes using only
+# information available BEFORE the session opens (no lookahead), then show the
+# strategy's stats in every bucket. We deliberately show ALL buckets, not the
+# best one -- picking the best in-sample regime and declaring victory is just
+# overfitting. With several buckets, expect one or two to look good by chance;
+# a real conditional edge must be economically sensible AND consistent.
+
+
+def classify_regimes(bars: pd.DataFrame) -> pd.DataFrame:
+    """Return a per-session DataFrame of regime tags, computed causally.
+
+    * trend  : 'bull'/'bear' from the prior session's close vs its 200-session
+               simple moving average (classic long-term trend filter).
+    * vol    : 'high-vol'/'low-vol' from the prior session's 20-session realized
+               volatility, split at the sample median. (The median threshold is
+               a descriptive split; it labels buckets but does not alter any
+               trade's realized PnL.)
+    """
+    daily = (bars.groupby(bars.index.normalize())["close"].last()
+                 .sort_index())
+    sma200 = daily.rolling(200).mean()
+    trend_state = (daily > sma200).shift(1)          # prior session's state
+
+    ret = daily.pct_change()
+    vol20 = ret.rolling(20).std()
+    vol_prior = vol20.shift(1)                        # prior session's vol
+    vol_med = vol_prior.median()
+
+    reg = pd.DataFrame(index=daily.index)
+    reg["trend"] = trend_state.map({True: "bull", False: "bear"})
+    reg["vol"] = (vol_prior > vol_med).map({True: "high-vol",
+                                            False: "low-vol"})
+    reg["vol_value"] = vol_prior
+    return reg
+
+
+def subset_stats(sub: list[Trade], starting_equity: float) -> dict:
+    """Core stats for a subset of trades, in chronological order."""
+    n = len(sub)
+    if n == 0:
+        return {"n": 0}
+    net = np.array([t.net_pnl for t in sub])
+    wins = net[net > 0]
+    losses = net[net < 0]
+    gp, gl = wins.sum(), -losses.sum()
+    pf = (gp / gl) if gl > 0 else float("inf")
+    equity = starting_equity + np.cumsum(np.concatenate([[0.0], net]))
+    dd_pct = ((equity - np.maximum.accumulate(equity)) /
+              np.maximum.accumulate(equity)).min()
+    tp = sum(1 for t in sub if t.exit_reason == "tp")
+    return {
+        "n": n,
+        "win_rate": len(wins) / n,
+        "pf": pf,
+        "expectancy": net.mean(),
+        "net": net.sum(),
+        "net_pct": net.sum() / starting_equity,
+        "max_dd_pct": dd_pct,
+        "pct_tp": tp / n,
+    }
+
+
+def _regime_row(label: str, sub: list[Trade], cfg: Config) -> str:
+    s = subset_stats(sub, cfg.starting_equity)
+    if s["n"] == 0:
+        return f"    {label:16}{'--- no trades ---':>52}"
+    pf = "inf" if s["pf"] == float("inf") else f"{s['pf']:.2f}"
+    return (f"    {label:16}{s['n']:>6}{_pct(s['win_rate']):>9}"
+            f"{pf:>8}{_usd(s['expectancy']):>12}"
+            f"{_pct(s['net_pct']):>10}{_pct(s['max_dd_pct']):>10}")
+
+
+def print_regime_report(trades: list[Trade], bars: pd.DataFrame, cfg: Config):
+    reg = classify_regimes(bars)
+    # Tag each trade with its session's regime.
+    for t in trades:
+        key = t.session
+        t._trend = reg["trend"].get(key, None) if key in reg.index else None
+        t._vol = reg["vol"].get(key, None) if key in reg.index else None
+
+    def bucket(pred):
+        return [t for t in trades if pred(t)]
+
+    line = "=" * 78
+    print(f"\n{line}\n  REGIME BREAKDOWN  --  same strategy, different market "
+          f"conditions\n{line}")
+    hdr = (f"    {'bucket':16}{'trades':>6}{'win%':>9}{'PF':>8}"
+           f"{'expectancy':>12}{'net%':>10}{'maxDD%':>10}")
+    print(hdr)
+    print("    " + "-" * 71)
+
+    # --- Trend axis ---
+    print("  By TREND (prior close vs 200-session SMA):")
+    print(_regime_row("bull", bucket(lambda t: t._trend == "bull"), cfg))
+    print(_regime_row("bear", bucket(lambda t: t._trend == "bear"), cfg))
+
+    # --- Volatility axis ---
+    print("  By VOLATILITY (prior 20-session realized vol, median split):")
+    print(_regime_row("high-vol", bucket(lambda t: t._vol == "high-vol"), cfg))
+    print(_regime_row("low-vol", bucket(lambda t: t._vol == "low-vol"), cfg))
+
+    # --- Direction of the trade ---
+    print("  By TRADE DIRECTION:")
+    print(_regime_row("long", bucket(lambda t: t.direction == "long"), cfg))
+    print(_regime_row("short", bucket(lambda t: t.direction == "short"), cfg))
+
+    # --- 2x2 trend x vol ---
+    print("  By TREND x VOLATILITY (2x2):")
+    for tr in ("bull", "bear"):
+        for vl in ("high-vol", "low-vol"):
+            print(_regime_row(f"{tr}/{vl}",
+                              bucket(lambda t, tr=tr, vl=vl:
+                                     t._trend == tr and t._vol == vl), cfg))
+
+    print("    " + "-" * 71)
+    print("  HONEST READING: this is descriptive, not a green light. Across ~10")
+    print("  buckets, one or two WILL look good by chance. A conditional edge is")
+    print("  only credible if it is (a) economically sensible, (b) has a healthy")
+    print("  trade count, and (c) holds in out-of-sample data. Filtering to the")
+    print("  best in-sample bucket and re-reporting is optimisation -- the exact")
+    print("  self-deception this project warns against. Treat any single good")
+    print("  cell as a hypothesis to test on NEW data, not a result.")
+    return reg
+
+
+def save_regime_png(trades: list[Trade], cfg: Config):
+    """Bar chart of expectancy ($/trade) per regime bucket."""
+    def exp_of(pred):
+        sub = [t.net_pnl for t in trades if pred(t)]
+        return (np.mean(sub) if sub else 0.0), len(sub)
+
+    buckets = [
+        ("bull", lambda t: getattr(t, "_trend", None) == "bull"),
+        ("bear", lambda t: getattr(t, "_trend", None) == "bear"),
+        ("high-vol", lambda t: getattr(t, "_vol", None) == "high-vol"),
+        ("low-vol", lambda t: getattr(t, "_vol", None) == "low-vol"),
+        ("long", lambda t: t.direction == "long"),
+        ("short", lambda t: t.direction == "short"),
+    ]
+    labels, vals, ns = [], [], []
+    for name, pred in buckets:
+        e, n = exp_of(pred)
+        labels.append(name)
+        vals.append(e)
+        ns.append(n)
+
+    fig, ax = plt.subplots(figsize=(9, 5))
+    colors = ["#2f855a" if v >= 0 else "#c53030" for v in vals]
+    bars_ = ax.bar(labels, vals, color=colors, alpha=0.85)
+    ax.axhline(0, color="#333", lw=0.8)
+    ax.set_ylabel("Expectancy ($ / trade)")
+    ax.set_title("ORB expectancy by market-condition bucket "
+                 "(after realistic costs)")
+    for b, n in zip(bars_, ns):
+        ax.annotate(f"n={n}", (b.get_x() + b.get_width() / 2,
+                    b.get_height()), ha="center",
+                    va="bottom" if b.get_height() >= 0 else "top",
+                    fontsize=8)
+    ax.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    path = f"{cfg.out_dir}/regime_expectancy_{cfg.interval}.png"
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+    print(f"  Regime chart saved -> {path}")
+
+
+# =============================================================================
 # Main
 # =============================================================================
 
@@ -734,6 +905,10 @@ def main():
 
     print_period_table(trades, cfg)
     save_equity_png(m, trades, cfg, bench)
+
+    # ---- REGIME BREAKDOWN: same strategy across market conditions ----
+    print_regime_report(trades, bars, cfg)
+    save_regime_png(trades, cfg)
 
     # ---- SENSITIVITY run: double the slippage ----
     slip2 = cfg.slippage_points * cfg.slippage_sensitivity_mult

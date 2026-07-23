@@ -55,13 +55,41 @@ tell: **there is no edge here, just noise inside the spread.**
 0.65; the 606-trade 1h/730d Yahoo window gives PF 1.03 → 0.97 at 2× slippage.
 Every sample size lands in the same place — no edge.)
 
-This is the cleanest demonstration of the project's thesis — *"a real edge
-survives higher costs; a fake one dies."* The apparent baseline edge (PF 1.03)
-is **entirely inside the cost margin**: double the slippage and expectancy goes
-negative. Over 600+ trades that is a confident **no edge**, and the strategy
-still returns 1.4%/yr versus 25%/yr for simply holding the index. **REJECT.**
-(The equity curve is a noisy meander around breakeven — the hallmark of no
-edge, not the smooth ramp that would signal a bug.)
+## Performance by market condition (regime analysis)
+
+Fair question: maybe the strategy only works in *certain* conditions. So the
+run classifies every session — causally, from **prior-session** data only — by
+trend (close vs 200-session SMA) and volatility (20-session realized vol,
+median split), and reports the strategy in each bucket. **All** buckets are
+shown, never just the flattering one.
+
+| Bucket | Trades | Win% | PF | Expectancy | Net% |
+|---|---|---|---|---|---|
+| Bull trend | 556 | 57.0% | 1.06 | +$22.80 | +12.7% |
+| Bear trend | 309 | 59.6% | 1.09 | +$30.92 | +9.6% |
+| High vol | 425 | 56.9% | 1.02 | +$8.54 | +3.6% |
+| Low vol | 440 | 58.9% | 1.12 | +$42.28 | +18.6% |
+| **Long only** | 479 | 59.7% | **1.15** | **+$49.84** | +23.9% |
+| **Short only** | 386 | 55.7% | **0.99** | **−$4.26** | −1.6% |
+
+The one economically-sensible pattern: **the whole edge is in longs; shorts are
+a losing coin-flip after costs.** That is what you'd expect from a market that
+rose ~230% over the window — long breakouts rode the tailwind, shorts fought it.
+But that is *riding the bull market*, which buy-and-hold harvests far better
+(a long-only ORB still makes ~4–5%/yr vs the index's 20%/yr). It is a property
+of *this era's uptrend*, not a timing edge — and even the best cell (PF 1.15–1.18
+in the 2×2) sits **below the 1.2 bar** and would be fragile at 2× costs.
+
+**Why I don't declare a winner:** across ~10 buckets, one or two look good by
+pure chance. Selecting the best in-sample bucket and re-reporting it as "the
+strategy" is optimisation — the exact self-deception this project warns against.
+The honest use of this table is to form a *hypothesis* (e.g. "with-trend / long
+breakouts") and test it on **new, out-of-sample** data — not to bank the
+in-sample number. Chart: `output/regime_expectancy_15m.png`.
+
+**Bottom line unchanged: REJECT.** The full strategy is a cost-fragile
+breakeven; its only real tilt (long-with-trend) is just beta the index gives you
+more cheaply.
 
 **Why it's marginal (structural):** the take-profit is `1.0 × R` (the
 opening-range size), but the stop is the *full opposite side* of the range —
@@ -152,3 +180,4 @@ sample size.
 - `data/ndx_15m_dukascopy.csv` — committed 2020–2026 15m sample (865 trades).
 - `data/ndx_15m.csv`, `data/ndx_5m.csv`, `data/ndx_1h.csv` — Yahoo caches (UTC).
 - `output/trades_<tf>.csv`, `output/equity_curve_<tf>.png` — generated outputs.
+- `output/regime_expectancy_<tf>.png` — expectancy by market-condition bucket.
