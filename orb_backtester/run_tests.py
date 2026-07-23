@@ -121,7 +121,10 @@ def run_one(name, fn, bars, ctx, tf, do_random=True):
             "ann": m["ann_return"], "dd": m["max_dd_pct"],
             "bh_ann": bh.get("ann", 0), "bh_dd": bh.get("max_dd_pct", 0),
             "rnd_pct": rnd.get("percentile", np.nan), "verdict": verdict,
-            "rationale": REGISTRY[name][3]}
+            "rationale": REGISTRY[name][3],
+            # equity series for the combined multi-timeframe graphs
+            "dates": [t.entry_time.isoformat() for t in trades],
+            "equity": [round(float(e), 2) for e in m["equity"][1:]]}
 
 
 def write_log(rows, path="results_log.md"):
@@ -163,10 +166,26 @@ def main():
         ctx = E.daily_context(bars)
         print(f"\n{'='*74}\n  TIMEFRAME {tf}  "
               f"({bars.index.normalize().nunique()} sessions)\n{'='*74}")
+        # buy-and-hold curve for this timeframe (full range) for the graphs.
+        bh_close = bars["close"]
+        bh_series = {"dates": [i.isoformat() for i in bars.index],
+                     "equity": [round(float(E.STARTING_EQUITY * c /
+                                bh_close.iloc[0]), 2) for c in bh_close]}
+        tf_rows = []
         for name in names:
             fn = REGISTRY[name][0]
-            rows.append(run_one(name, fn, bars, ctx, tf,
-                                do_random=not args.quick))
+            r = run_one(name, fn, bars, ctx, tf, do_random=not args.quick)
+            rows.append(r)
+            tf_rows.append(r)
+        # dump this timeframe's series + metrics for the combiner
+        import json
+        payload = {"_bh": bh_series, "strategies": {
+            r["name"]: {k: r[k] for k in
+                        ("dates", "equity", "pf", "pf2x", "net_pct", "dd",
+                         "ann", "rnd_pct", "verdict", "n", "win")}
+            for r in tf_rows if r.get("n", 0) > 0}}
+        with open(f"output/series_{tf}.json", "w") as f:
+            json.dump(payload, f)
     write_log(rows, args.log)
 
 

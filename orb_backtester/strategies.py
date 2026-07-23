@@ -55,6 +55,15 @@ def _rsi(closes, period=2):
     return np.concatenate([np.full(pad, np.nan), rsi])
 
 
+def _ema(x, span):
+    a = 2 / (span + 1)
+    out = np.empty(len(x))
+    out[0] = x[0]
+    for i in range(1, len(x)):
+        out[i] = a * x[i] + (1 - a) * out[i - 1]
+    return out
+
+
 # =========================================================================
 # SECTION 1 -- session / time of day
 # =========================================================================
@@ -354,6 +363,294 @@ def open_to_close(sb, ctx):
 
 
 # =========================================================================
+# BATCH 2 -- more Priority-A intraday families (OHLC only, no lookahead)
+# =========================================================================
+
+def lunch_reversion(sb, ctx):
+    """#4 Lunch-hour mean reversion (12:00-14:00, thin liquidity): fade a bar
+    that closes >1.5*sigma from the session's running mean close. Stop 0.75 ATR,
+    target 0.5 ATR back toward the mean."""
+    if np.isnan(ctx["atr14"]) or len(sb) < 6:
+        return None
+    c = sb["close"].values
+    stopd, tgt = 0.75 * ctx["atr14"], 0.5 * ctx["atr14"]
+    for i in range(3, len(sb) - 1):
+        if not (dt.time(12, 0) <= sb.index[i].time() <= dt.time(14, 0)):
+            continue
+        m, s = c[:i + 1].mean(), c[:i + 1].std()
+        if s <= 0:
+            continue
+        if c[i] > m + 1.5 * s:
+            return Signal("short", i, stop=c[i] + stopd, target=c[i] - tgt)
+        if c[i] < m - 1.5 * s:
+            return Signal("long", i, stop=c[i] - stopd, target=c[i] + tgt)
+    return None
+
+
+def bollinger_fade(sb, ctx):
+    """#20 Bollinger 2-sigma fade: on a 20-bar band of session closes, a close
+    beyond +/-2 sigma is faded back toward the mean. Stop 0.75 ATR."""
+    if np.isnan(ctx["atr14"]) or len(sb) < 22:
+        return None
+    c = sb["close"].values
+    stopd = 0.75 * ctx["atr14"]
+    for i in range(20, len(sb) - 1):
+        w = c[i - 20:i]
+        m, s = w.mean(), w.std()
+        if s <= 0:
+            continue
+        if c[i] > m + 2 * s:
+            return Signal("short", i, stop=c[i] + stopd, target=m)
+        if c[i] < m - 2 * s:
+            return Signal("long", i, stop=c[i] - stopd, target=m)
+    return None
+
+
+def atr_extreme_fade(sb, ctx):
+    """#23 Extreme ATR move fade: a bar whose range exceeds 1.5*ATR is a
+    climax; fade the direction it closed. Stop beyond the bar, target 0.75 ATR."""
+    if np.isnan(ctx["atr14"]) or len(sb) < 4:
+        return None
+    a = ctx["atr14"]
+    for i in range(1, len(sb) - 1):
+        b = sb.iloc[i]
+        if (b["high"] - b["low"]) > 1.5 * a:
+            if b["close"] > b["open"]:
+                return Signal("short", i, stop=b["high"] + 0.2 * a, target=b["close"] - 0.75 * a)
+            if b["close"] < b["open"]:
+                return Signal("long", i, stop=b["low"] - 0.2 * a, target=b["close"] + 0.75 * a)
+    return None
+
+
+def pct_drop_reversal(sb, ctx):
+    """#24 Reversal after an intraday drop: once price is >=1% below the session
+    open, buy the reversion (mirror for a >=1% rally -> short). Stop 0.75 ATR,
+    target 0.5 ATR."""
+    if np.isnan(ctx["atr14"]):
+        return None
+    op = sb.iloc[0]["open"]
+    stopd, tgt = 0.75 * ctx["atr14"], 0.5 * ctx["atr14"]
+    for i in range(1, len(sb) - 1):
+        c = sb.iloc[i]["close"]
+        if c <= op * 0.99:
+            return Signal("long", i, stop=c - stopd, target=c + tgt)
+        if c >= op * 1.01:
+            return Signal("short", i, stop=c + stopd, target=c - tgt)
+    return None
+
+
+def outlier_bar_fade(sb, ctx):
+    """#25 Fade the outlier bar: a bar whose range is >3x the session's median
+    bar range so far is an outlier; fade its direction. Stop beyond it."""
+    if np.isnan(ctx["atr14"]) or len(sb) < 6:
+        return None
+    rng = (sb["high"] - sb["low"]).values
+    for i in range(4, len(sb) - 1):
+        med = np.median(rng[:i])
+        if med > 0 and rng[i] > 3 * med:
+            b = sb.iloc[i]
+            if b["close"] > b["open"]:
+                return Signal("short", i, stop=b["high"], target=b["close"] - rng[i])
+            if b["close"] < b["open"]:
+                return Signal("long", i, stop=b["low"], target=b["close"] + rng[i])
+    return None
+
+
+def weekly_open_bias(sb, ctx):
+    """#31 Weekly open as bias line: trade in the direction of price vs the
+    week's opening print. Enter first bar, hold to close, stop 1 ATR."""
+    if np.isnan(ctx["atr14"]) or np.isnan(ctx["weekly_open"]):
+        return None
+    op = sb.iloc[0]["open"]
+    a = ctx["atr14"]
+    if op > ctx["weekly_open"]:
+        return Signal("long", 0, stop=op - a, target=None)
+    if op < ctx["weekly_open"]:
+        return Signal("short", 0, stop=op + a, target=None)
+    return None
+
+
+def monthly_open_bias(sb, ctx):
+    """#32 Monthly open as bias line (same idea, monthly reference)."""
+    if np.isnan(ctx["atr14"]) or np.isnan(ctx["monthly_open"]):
+        return None
+    op = sb.iloc[0]["open"]
+    a = ctx["atr14"]
+    if op > ctx["monthly_open"]:
+        return Signal("long", 0, stop=op - a, target=None)
+    if op < ctx["monthly_open"]:
+        return Signal("short", 0, stop=op + a, target=None)
+    return None
+
+
+def prior_week_hl_break(sb, ctx):
+    """#37 Prior-week high/low reaction: a close beyond last week's extreme is a
+    breakout. Stop 0.5 ATR back inside, target 1 ATR."""
+    if np.isnan(ctx["pw_high"]) or np.isnan(ctx["atr14"]):
+        return None
+    a = ctx["atr14"]
+    for i in range(1, len(sb) - 1):
+        c = sb.iloc[i]["close"]
+        if c > ctx["pw_high"]:
+            return Signal("long", i, stop=ctx["pw_high"] - 0.5 * a, target=c + a)
+        if c < ctx["pw_low"]:
+            return Signal("short", i, stop=ctx["pw_low"] + 0.5 * a, target=c - a)
+    return None
+
+
+def atr_high_breakout(sb, ctx):
+    """#42 ATR-above-median filter on breakouts: run the opening-range breakout
+    ONLY on high-volatility days (atr14 > 60-day median). Trending favours
+    breakouts -- this tests whether the ORB works once filtered to that regime."""
+    if np.isnan(ctx["atr_med"]) or ctx["atr14"] <= ctx["atr_med"]:
+        return None
+    return orb_breakout(sb, ctx)
+
+
+def atr_low_reversion(sb, ctx):
+    """#41 ATR-below-median filter on reversion: run RSI(2) reversion ONLY on
+    low-volatility days (ranging favours mean reversion)."""
+    if np.isnan(ctx["atr_med"]) or ctx["atr14"] >= ctx["atr_med"]:
+        return None
+    return rsi2(sb, ctx)
+
+
+def inside_bar_break(sb, ctx):
+    """#92 Inside-bar breakout: an inside bar (range within the prior bar) then a
+    break of the mother bar's extreme. Stop = other side of the mother bar."""
+    if len(sb) < 4:
+        return None
+    for i in range(1, len(sb) - 2):
+        a, b = sb.iloc[i - 1], sb.iloc[i]
+        if b["high"] < a["high"] and b["low"] > a["low"]:   # inside bar
+            nb = sb.iloc[i + 1]
+            if nb["close"] > a["high"]:
+                return Signal("long", i + 1, stop=a["low"], target=nb["close"] + (a["high"] - a["low"]))
+            if nb["close"] < a["low"]:
+                return Signal("short", i + 1, stop=a["high"], target=nb["close"] - (a["high"] - a["low"]))
+    return None
+
+
+def donchian_break(sb, ctx):
+    """#75 Donchian channel breakout (Turtle): close above the highest high of
+    the last 10 bars -> long; below the lowest low -> short. Stop = other side
+    of the channel; target 1.5x channel width."""
+    if len(sb) < 12:
+        return None
+    h, l, c = sb["high"].values, sb["low"].values, sb["close"].values
+    for i in range(10, len(sb) - 1):
+        hh, ll = h[i - 10:i].max(), l[i - 10:i].min()
+        if c[i] > hh:
+            return Signal("long", i, stop=ll, target=c[i] + 1.5 * (hh - ll))
+        if c[i] < ll:
+            return Signal("short", i, stop=hh, target=c[i] - 1.5 * (hh - ll))
+    return None
+
+
+def ema_pullback(sb, ctx):
+    """#77 Pullback to EMA in an established trend: only when the daily trend is
+    up (prior close > SMA200), buy a bar that dips to/below the 9-EMA and closes
+    back above it. Stop 0.75 ATR; target 1 ATR."""
+    if np.isnan(ctx["atr14"]) or ctx["trend"] != "bull" or len(sb) < 12:
+        return None
+    c = sb["close"].values
+    ema = _ema(c, 9)
+    a = ctx["atr14"]
+    for i in range(9, len(sb) - 1):
+        if sb.iloc[i]["low"] <= ema[i] and c[i] > ema[i]:
+            return Signal("long", i, stop=c[i] - 0.75 * a, target=c[i] + a)
+    return None
+
+
+def engulfing_naked(sb, ctx):
+    """#89 Engulfing pattern, NO level (control): bullish/bearish engulfing bar,
+    trade its direction. Stop = other side of the pattern; target 1 ATR."""
+    if np.isnan(ctx["atr14"]) or len(sb) < 4:
+        return None
+    a = ctx["atr14"]
+    for i in range(1, len(sb) - 1):
+        p, b = sb.iloc[i - 1], sb.iloc[i]
+        bull = b["close"] > b["open"] and p["close"] < p["open"] and \
+            b["close"] >= p["open"] and b["open"] <= p["close"]
+        bear = b["close"] < b["open"] and p["close"] > p["open"] and \
+            b["close"] <= p["open"] and b["open"] >= p["close"]
+        if bull:
+            return Signal("long", i, stop=b["low"], target=b["close"] + a)
+        if bear:
+            return Signal("short", i, stop=b["high"], target=b["close"] - a)
+    return None
+
+
+def engulfing_at_level(sb, ctx):
+    """#90 Engulfing AT a level: same pattern but only when it forms within
+    0.25 ATR of the prior-day high/low (the level does the work). Trades the
+    rejection direction."""
+    if np.isnan(ctx["atr14"]) or np.isnan(ctx["pd_high"]) or len(sb) < 4:
+        return None
+    a = ctx["atr14"]
+    for i in range(1, len(sb) - 1):
+        p, b = sb.iloc[i - 1], sb.iloc[i]
+        near_low = abs(b["low"] - ctx["pd_low"]) < 0.25 * a
+        near_high = abs(b["high"] - ctx["pd_high"]) < 0.25 * a
+        bull = b["close"] > b["open"] and p["close"] < p["open"] and \
+            b["close"] >= p["open"] and b["open"] <= p["close"]
+        bear = b["close"] < b["open"] and p["close"] > p["open"] and \
+            b["close"] <= p["open"] and b["open"] >= p["close"]
+        if bull and near_low:
+            return Signal("long", i, stop=b["low"], target=b["close"] + a)
+        if bear and near_high:
+            return Signal("short", i, stop=b["high"], target=b["close"] - a)
+    return None
+
+
+def pin_bar_at_level(sb, ctx):
+    """#91 Pin bar / hammer at a level: a long lower wick (>=2x body) tagging the
+    prior-day low -> long; shooting star at the prior-day high -> short."""
+    if np.isnan(ctx["atr14"]) or np.isnan(ctx["pd_high"]) or len(sb) < 3:
+        return None
+    a = ctx["atr14"]
+    for i in range(1, len(sb) - 1):
+        b = sb.iloc[i]
+        body = abs(b["close"] - b["open"])
+        upper = b["high"] - max(b["close"], b["open"])
+        lower = min(b["close"], b["open"]) - b["low"]
+        if body <= 0:
+            continue
+        if lower >= 2 * body and b["low"] <= ctx["pd_low"] + 0.25 * a:
+            return Signal("long", i, stop=b["low"], target=b["close"] + a)
+        if upper >= 2 * body and b["high"] >= ctx["pd_high"] - 0.25 * a:
+            return Signal("short", i, stop=b["high"], target=b["close"] - a)
+    return None
+
+
+def outside_bar_reversal(sb, ctx):
+    """#93 Outside-bar reversal: an outside bar (engulfs prior range) that closes
+    against the prior bar's direction -> trade the reversal. Stop other side."""
+    if np.isnan(ctx["atr14"]) or len(sb) < 4:
+        return None
+    a = ctx["atr14"]
+    for i in range(1, len(sb) - 1):
+        p, b = sb.iloc[i - 1], sb.iloc[i]
+        outside = b["high"] > p["high"] and b["low"] < p["low"]
+        if not outside:
+            continue
+        if b["close"] > b["open"]:
+            return Signal("long", i, stop=b["low"], target=b["close"] + a)
+        if b["close"] < b["open"]:
+            return Signal("short", i, stop=b["high"], target=b["close"] - a)
+    return None
+
+
+def range_expansion_inside(sb, ctx):
+    """#98 Range expansion after an inside day: if YESTERDAY was an inside day
+    (compressed), trade today's opening-range breakout (expansion often follows
+    compression)."""
+    if not bool(ctx["pd_inside"]):
+        return None
+    return orb_breakout(sb, ctx)
+
+
+# =========================================================================
 # REGISTRY  --  name -> (fn, priority, section, rationale)
 # =========================================================================
 
@@ -374,4 +671,23 @@ REGISTRY = {
     "nr7_breakout":        (nr7_breakout, "A", 5, "volatility contraction expands"),
     "ma_crossover":        (ma_crossover, "A", 8, "trend follow (control)"),
     "open_to_close":       (open_to_close, "B", 1, "intraday beta (control)"),
+    # ---- batch 2 ----
+    "lunch_reversion":     (lunch_reversion, "A", 1, "thin-liquidity lunch reverts"),
+    "bollinger_fade":      (bollinger_fade, "A", 3, "2-sigma band reverts"),
+    "atr_extreme_fade":    (atr_extreme_fade, "A", 3, "climax bar reverts"),
+    "pct_drop_reversal":   (pct_drop_reversal, "A", 3, "sharp drop bounces"),
+    "outlier_bar_fade":    (outlier_bar_fade, "A", 3, "outlier bar reverts"),
+    "weekly_open_bias":    (weekly_open_bias, "A", 4, "weekly open = bias line"),
+    "monthly_open_bias":   (monthly_open_bias, "A", 4, "monthly open = bias line"),
+    "prior_week_hl_break": (prior_week_hl_break, "A", 4, "prior-week extremes break"),
+    "atr_high_breakout":   (atr_high_breakout, "A", 5, "breakouts work in high vol"),
+    "atr_low_reversion":   (atr_low_reversion, "A", 5, "reversion works in low vol"),
+    "inside_bar_break":    (inside_bar_break, "A", 5, "inside-bar compression expands"),
+    "donchian_break":      (donchian_break, "A", 8, "channel breakout (Turtle)"),
+    "ema_pullback":        (ema_pullback, "A", 8, "pullback to EMA in uptrend"),
+    "engulfing_naked":     (engulfing_naked, "A", 10, "engulfing, no level (control)"),
+    "engulfing_at_level":  (engulfing_at_level, "A", 10, "engulfing AT a level"),
+    "pin_bar_at_level":    (pin_bar_at_level, "A", 10, "pin bar at a level"),
+    "outside_bar_reversal":(outside_bar_reversal, "A", 10, "outside-bar reversal"),
+    "range_expansion_inside":(range_expansion_inside, "A", 11, "expansion after inside day"),
 }

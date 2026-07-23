@@ -45,13 +45,39 @@ great (PF 1.77) until the benchmark and a code audit showed it was reading the
 entry bar's own close; fixed, it collapses to PF 1.08 at the 77th percentile —
 i.e. no better than a coin flip.
 
-## Batch 1 results (16 strategies × 15m/30m/60m = 48 runs)
+## Results (33 strategies × 15m/30m/60m = 99+ runs)
 
-**PASS: 0. REJECT: 21. INSUFFICIENT-N (<800 trades): 23. NO TRADES: 4.**
+**PASS: 0. REJECT: 26. INSUFFICIENT-N (<800 trades): 68. NO TRADES: 8.**
 
-Full numbers in [`results_log.md`](results_log.md); equity curves (with
-buy-and-hold overlay) in `output/eq/`. The pattern, read the way the brief asks
-(consistency, not cherry-picking):
+Full numbers in [`results_log.md`](results_log.md); per-strategy equity curves
+(with buy-and-hold overlay) in `output/eq/`.
+
+### The 10 strongest (graphed across timeframes + buy-and-hold)
+
+Ranked by mean profit factor over timeframes with ≥300 trades, tie-broken by
+random-entry percentile (`output/top10/`, `RANKING.md`):
+
+| # | Strategy | mean PF | rand pct | max N | note |
+|---|---|---|---|---|---|
+| 1 | atr_high_breakout | 1.165 | 98 | 429 | ORB filtered to high-vol days; best PF but n<800 |
+| 2 | ema_pullback | 1.105 | 90 | 508 | long-only pullback = bull-market beta |
+| 3 | orb_breakout | 1.084 | 98 | 865 | long-biased breakout beta |
+| 4 | open_to_close | 1.074 | 97 | 1044 | pure intraday long beta (control) |
+| 5 | first_hour_break | 1.069 | 93 | 778 | initial-balance breakout |
+| 6 | donchian_break | 1.027 | 83 | 738 | channel breakout |
+| 7 | pd_hl_breakout | 1.001 | 66 | 839 | ~breakeven |
+| 8–10 | last_hour_momentum, pin_bar_at_level, outside_bar_reversal | <1.0 | <65 | — | losing after costs |
+
+**Even the "strongest" don't clear the bar.** #1 (atr_high_breakout) is the only
+one whose PF touches ~1.2 — and only on 30m, with **412 trades (below the 800
+minimum)**, and it still returns ~+20% vs buy-and-hold's +231%. It's the
+economically-sensible result (breakouts do least-badly in high-volatility
+regimes, matching diagnostic #96), but it is *not* a validated edge — it's an
+under-powered, sub-benchmark hint. Ranks 2–5 are long-in-a-bull-market beta:
+they beat the coin-flip random benchmark only because being long beat a random
+direction in a rising market, and all still lose to simply holding the index.
+
+The pattern, read the way the brief asks (consistency, not cherry-picking):
 
 - **Nothing clears the bar on any timeframe.** Not one strategy has PF ≥ 1.2
   while also beating buy-and-hold risk-adjusted and keeping drawdown ≤ 8%.

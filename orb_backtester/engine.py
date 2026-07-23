@@ -127,7 +127,33 @@ def daily_context(bars: pd.DataFrame) -> pd.DataFrame:
     ctx["today_open"] = daily["open"]
     ctx["sma200"] = daily["close"].rolling(200).mean().shift(1)
     ctx["atr14"] = tr.rolling(14).mean().shift(1)
+    ctx["atr_med"] = ctx["atr14"].rolling(60).median()          # vol regime
     ctx["trend"] = np.where(prior["close"] > ctx["sma200"], "bull", "bear")
+
+    # Weekly / monthly opening reference lines (known intraday: first session's
+    # open of the current week/month is a past value except on that first day,
+    # where it is today's own open -- both are available at the open).
+    wk = daily.index.to_period("W")
+    mo = daily.index.to_period("M")
+    ctx["weekly_open"] = daily["open"].groupby(wk).transform("first")
+    ctx["monthly_open"] = daily["open"].groupby(mo).transform("first")
+
+    # Prior (completed) week's high/low.
+    wk_high = daily["high"].groupby(wk).transform("max")
+    wk_low = daily["low"].groupby(wk).transform("min")
+    week_id = pd.Series(wk, index=daily.index)
+    # map each session to the previous week's aggregate
+    per_week_high = daily["high"].groupby(wk).max()
+    per_week_low = daily["low"].groupby(wk).min()
+    prev_week_high = per_week_high.shift(1)
+    prev_week_low = per_week_low.shift(1)
+    ctx["pw_high"] = week_id.map(prev_week_high)
+    ctx["pw_low"] = week_id.map(prev_week_low)
+
+    # Inside-day flag for the PRIOR day (prior range inside the day-before's).
+    pd2_high = daily["high"].shift(2)
+    pd2_low = daily["low"].shift(2)
+    ctx["pd_inside"] = (prior["high"] < pd2_high) & (prior["low"] > pd2_low)
     return ctx
 
 
