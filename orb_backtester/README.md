@@ -4,6 +4,12 @@ An **honest** backtester for the Opening Range Breakout strategy. The goal is
 not an impressive number — it is a truthful one. If the strategy has no edge,
 the report says so, loudly, and applies pre-committed kill criteria.
 
+> **Beyond ORB:** this now includes a full multi-strategy test framework
+> (each strategy = one function) with an autocorrelation diagnostic and a
+> random-entry benchmark. See **[STRATEGY_TESTS.md](STRATEGY_TESTS.md)** and
+> [`results_log.md`](results_log.md). Batch 1: 16 strategies × 3 timeframes,
+> **0 passed** — consistent with NQ intraday being a random walk.
+
 ## Quick start
 
 ```bash

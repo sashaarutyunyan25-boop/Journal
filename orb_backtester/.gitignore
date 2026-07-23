@@ -1,2 +1,6 @@
 __pycache__/
 *.pyc
+*.log
+results_15m.md
+results_30m.md
+results_60m.md
