@@ -92,13 +92,18 @@ class Config:
 
     # ---- Output ----
     out_dir: str = "output"
-    trades_csv: str = "output/trades.csv"
-    equity_png: str = "output/equity_curve.png"
+    trades_csv: str = ""                 # auto-derived per timeframe if blank
+    equity_png: str = ""                 # auto-derived per timeframe if blank
 
     def __post_init__(self):
-        # Derive a per-timeframe cache filename so 5m and 15m don't collide.
+        self._derive_paths()
+
+    def _derive_paths(self):
+        # Per-timeframe filenames so 5m / 15m / 1h runs don't clobber each other.
         if not self.cache_csv:
             self.cache_csv = f"data/ndx_{self.interval}.csv"
+        self.trades_csv = f"{self.out_dir}/trades_{self.interval}.csv"
+        self.equity_png = f"{self.out_dir}/equity_curve_{self.interval}.png"
 
     @property
     def interval_minutes(self) -> int:
@@ -654,12 +659,25 @@ def print_period_table(trades: list[Trade], cfg: Config):
 def main():
     ap = argparse.ArgumentParser(description="ORB backtester for NQ/NAS100.")
     ap.add_argument("--refresh", action="store_true",
-                    help="re-download fresh 5m data (ignore cache)")
+                    help="re-download fresh data (ignore cache)")
     ap.add_argument("--csv", default=None,
-                    help="use your own 5m CSV (timestamp,open,high,low,close)")
+                    help="use your own CSV (timestamp,open,high,low,close)")
+    ap.add_argument("--interval", default=None,
+                    help="bar timeframe override, e.g. 5m, 15m, 1h "
+                         "(default 15m)")
+    ap.add_argument("--range", dest="range_str", default=None,
+                    help="Yahoo history window override, e.g. 60d, 730d. "
+                         "Sub-hourly is capped at ~60d; 1h reaches ~730d.")
     args = ap.parse_args()
 
     cfg = Config()
+    # CLI overrides -> keep everything reproducible from the command line.
+    if args.interval:
+        cfg.interval = args.interval
+        cfg.cache_csv = ""          # force re-derive for the new timeframe
+        cfg._derive_paths()
+    if args.range_str:
+        cfg.range_str = args.range_str
     os.makedirs(cfg.out_dir, exist_ok=True)
 
     print(f"Loading {cfg.interval} bars ...")

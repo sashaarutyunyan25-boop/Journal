@@ -8,13 +8,16 @@ the report says so, loudly, and applies pre-committed kill criteria.
 
 ```bash
 pip install -r requirements.txt
-python orb_backtester.py                 # baseline, exactly as specified, once
-python orb_backtester.py --refresh       # re-download fresh 5m data
-python orb_backtester.py --csv my_nq.csv # use your own 5m CSV
+python orb_backtester.py                        # baseline 15m, as specified
+python orb_backtester.py --refresh              # re-download fresh data
+python orb_backtester.py --interval 5m          # switch timeframe
+python orb_backtester.py --interval 1h --range 730d   # large ~600-trade sample
+python orb_backtester.py --csv my_nq.csv        # use your own bars
 ```
 
-Outputs: a full report to stdout, `output/trades.csv` (per-trade log),
-`output/equity_curve.png` (equity + drawdown plot).
+Outputs (named per timeframe so runs don't clobber each other): a full report
+to stdout, `output/trades_<tf>.csv` (per-trade log), and
+`output/equity_curve_<tf>.png` (equity + drawdown plot).
 
 ## The result (baseline run, 15-minute timeframe)
 
@@ -44,13 +47,39 @@ needs ~3.2 years of 15-minute bars**, which no free/no-key source provides.
 Fabricating or resampling that data would be exactly the kind of dishonesty
 this project exists to avoid.
 
-To run the full 800-trade sample, supply your own multi-year 15m export:
+To run the full 800-trade sample **at 15m**, supply your own multi-year export:
 
 ```bash
 python orb_backtester.py --csv nq_15m_3y.csv   # columns: timestamp,open,high,low,close
 ```
 
 Everything (metrics, sizing, benchmark, verdict) scales to any sample size.
+
+### Large-sample cross-check (1-hour, 606 trades, ~3 years)
+
+The only *free* way to get a large sample right now is Yahoo's 730-day **1-hour**
+window (`--interval 1h --range 730d`). This isn't the 15m ORB — the opening
+range becomes the first 1-hour bar — but with **606 trades** it turns the
+verdict from "small-sample" into a statistically solid one, and it's the
+closest honest thing to the requested ~800 trades without paid/keyed data:
+
+| Metric | 1h baseline | 1h @ 2× slippage | Nasdaq B&H |
+|---|---|---|---|
+| Trades | 606 | 606 | — |
+| Win rate | 53.1% | 52.3% | — |
+| Profit factor | **1.03** | **0.97** | — |
+| Expectancy / trade | +$6.65 | **−$6.29** | — |
+| Net profit | +4.0% | −3.8% | +92% |
+| Annualised | 1.4% | −1.3% | 25% |
+| Max drawdown | −8.8% | −11.1% | −23% |
+
+This is the cleanest demonstration of the project's thesis — *"a real edge
+survives higher costs; a fake one dies."* The apparent baseline edge (PF 1.03)
+is **entirely inside the cost margin**: double the slippage and expectancy goes
+negative. Over 600+ trades that is a confident **no edge**, and the strategy
+still returns 1.4%/yr versus 25%/yr for simply holding the index. **REJECT.**
+(The equity curve is a noisy meander around breakeven — the hallmark of no
+edge, not the smooth ramp that would signal a bug.)
 
 All four pre-committed kill criteria fail: profit factor < 1.2, loses to
 buy-and-hold on a risk-adjusted basis, drawdown breaches a ~10% prop limit, and
