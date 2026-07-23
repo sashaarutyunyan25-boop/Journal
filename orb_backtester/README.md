@@ -9,8 +9,8 @@ the report says so, loudly, and applies pre-committed kill criteria.
 ```bash
 pip install -r requirements.txt
 python orb_backtester.py                        # 15m, 865-trade multi-year run
-python orb_backtester.py --interval 5m          # switch timeframe (live 60d)
-python orb_backtester.py --interval 1h --range 730d   # 1h ~600-trade sample
+python orb_backtester.py --interval 30m         # 30m (aggregated from 15m)
+python orb_backtester.py --interval 60m         # 60m (aggregated from 15m)
 python orb_backtester.py --csv my_nq.csv        # use your own bars
 python fetch_dukascopy.py --from 2020 --to 2026 # rebuild the multi-year 15m CSV
 ```
@@ -91,8 +91,49 @@ in-sample number. Chart: `output/regime_expectancy_15m.png`.
 breakeven; its only real tilt (long-with-trend) is just beta the index gives you
 more cheaply.
 
-**Why it's marginal (structural):** the take-profit is `1.0 × R` (the
-opening-range size), but the stop is the *full opposite side* of the range —
+## Walk-forward + timeframe sweep (15m / 30m / 60m)
+
+To test the hypothesis honestly, the run applies the **fixed, pre-specified**
+rule *"long breakouts, only with the trend (prior close > 200-session SMA)"* out
+of sample: train on the first 60% of the timeline, test on the last 40% it was
+never derived from. No parameters are fitted, so this is a pure persistence
+test. Higher timeframes are aggregated from the 15m bars, anchored at 09:30, so
+the opening range stays a genuine opening bar (`--interval 30m` / `60m`).
+
+**Full-strategy verdict by timeframe (2020–2026, ~800 trades each):**
+
+| TF | Trades | PF | PF @2× slip | Max DD | Beats B&H risk-adj? | Kill-criteria |
+|---|---|---|---|---|---|---|
+| 15m | 865 | 1.07 | 1.00 | −10.3% | no (0.30 vs 0.54) | REJECT (3/4 fail) |
+| 30m | 821 | **1.13** | 1.07 | **−5.1%** | **yes (0.81 vs 0.55)** | REJECT (only PF<1.2) |
+| 60m | 708 | 1.05 | **0.98** | −10.4% | no (0.10 vs 0.55) | REJECT (4/4 fail) |
+
+**Walk-forward of the "long + with-trend" rule — in-sample → out-of-sample PF:**
+
+| TF | In-sample PF | Out-of-sample PF | What it means |
+|---|---|---|---|
+| 15m | 1.10 | 1.15 | holds, but never clears 1.2 |
+| 30m | 1.24 | 1.10 | **decays** out of sample |
+| 60m | 1.28 | **0.87** | **collapses** — loses money OOS |
+
+This is the decisive, honest finding. The rule that looked best in-sample on
+60m (PF 1.28) **loses money out-of-sample (0.87)** — the classic overfit
+signature. And the three timeframes disagree with each other: the same rule
+*holds* on 15m, *decays* on 30m, and *breaks* on 60m. A durable edge does not
+behave like that; **noise does.** 30m scoring best on the full-sample criteria
+is itself timeframe-selection luck (the pattern is non-monotonic, and its OOS
+rule still only reaches 1.10). No timeframe produces a rule that clears PF 1.2
+out of sample, and every version underperforms simply holding the index
+(1–4%/yr vs ~20%/yr). **REJECT holds on 15m, 30m, and 60m.**
+
+All three equity curves on one shared date axis:
+`output/equity_curves_all_timeframes.png` (built by `plot_timeframes.py`). It
+shows 30m as the smoothest line, 60m the flattest laggard, and 15m the choppiest
+— none of them a curve you'd trade. Per-timeframe artifacts:
+`output/{trades,equity_curve,regime_expectancy}_{15m,30m,60m}.*`.
+
+**Why the base strategy is marginal (structural):** the take-profit is `1.0 × R`
+(the opening-range size), but the stop is the *full opposite side* of the range —
 which sits **more** than `1R` away from an entry that only triggers *after*
 price has already closed beyond the range. So average risk is larger than
 average reward (~R). The 57.9% win rate roughly offsets that unfavourable

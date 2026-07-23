@@ -666,6 +666,31 @@ def print_period_table(trades: list[Trade], cfg: Config):
 # a real conditional edge must be economically sensible AND consistent.
 
 
+def resample_bars(bars15: pd.DataFrame, minutes: int) -> pd.DataFrame:
+    """Aggregate 15-minute RTH bars up to `minutes`-minute bars, anchored at
+    each session's 09:30 open (so the first bar is a true opening bar).
+
+    Aggregating fine bars into coarse ones is lossless OHLC (open=first,
+    high=max, low=min, close=last) -- legitimate, unlike inventing sub-bar
+    data. Anchoring per session keeps DST alignment correct. The final bucket
+    of a session may be short (e.g. 15:30-16:00 for 60m); we keep it so the
+    16:00 forced-exit close is preserved.
+    """
+    rule = f"{minutes}min"
+    out = []
+    for _, day in bars15.groupby(bars15.index.normalize()):
+        day = day.sort_index()
+        agg = (day.resample(rule, origin=day.index[0], label="left",
+                            closed="left")
+                  .agg({"open": "first", "high": "max",
+                        "low": "min", "close": "last"})
+                  .dropna(how="any"))
+        out.append(agg)
+    res = pd.concat(out).sort_index()
+    res.index.name = "timestamp"
+    return res
+
+
 def classify_regimes(bars: pd.DataFrame) -> pd.DataFrame:
     """Return a per-session DataFrame of regime tags, computed causally.
 
@@ -730,13 +755,18 @@ def _regime_row(label: str, sub: list[Trade], cfg: Config) -> str:
             f"{_pct(s['net_pct']):>10}{_pct(s['max_dd_pct']):>10}")
 
 
-def print_regime_report(trades: list[Trade], bars: pd.DataFrame, cfg: Config):
+def attach_regimes(trades: list[Trade], bars: pd.DataFrame) -> pd.DataFrame:
+    """Tag each trade with its session's (causal) trend/vol regime."""
     reg = classify_regimes(bars)
-    # Tag each trade with its session's regime.
     for t in trades:
         key = t.session
         t._trend = reg["trend"].get(key, None) if key in reg.index else None
         t._vol = reg["vol"].get(key, None) if key in reg.index else None
+    return reg
+
+
+def print_regime_report(trades: list[Trade], bars: pd.DataFrame, cfg: Config):
+    reg = attach_regimes(trades, bars)
 
     def bucket(pred):
         return [t for t in trades if pred(t)]
@@ -825,6 +855,101 @@ def save_regime_png(trades: list[Trade], cfg: Config):
 
 
 # =============================================================================
+# Walk-forward / out-of-sample validation
+# =============================================================================
+#
+# The regime table produced a HYPOTHESIS, chosen up front and stated in plain
+# words BEFORE looking at any split: "long breakouts, taken only with the trend
+# (prior close above the 200-session SMA)". The point of walk-forward is to test
+# that FIXED rule on data it was never derived from. There are no parameters to
+# fit here, so this is a pure persistence test: does the edge survive out of
+# sample, or was it an artifact of the era we happened to look at?
+
+
+# The pre-specified rule variants (fixed, not searched):
+RULE_VARIANTS = {
+    "All trades": lambda t: True,
+    "Long only": lambda t: t.direction == "long",
+    "Long + bull-trend": lambda t: (t.direction == "long"
+                                    and getattr(t, "_trend", None) == "bull"),
+}
+
+
+def _variant_row(label: str, sub: list[Trade], cfg: Config) -> str:
+    s = subset_stats(sub, cfg.starting_equity)
+    if s["n"] == 0:
+        return f"    {label:20}{'--- no trades ---':>44}"
+    pf = "inf" if s["pf"] == float("inf") else f"{s['pf']:.2f}"
+    return (f"    {label:20}{s['n']:>6}{_pct(s['win_rate']):>9}{pf:>8}"
+            f"{_usd(s['expectancy']):>12}{_pct(s['net_pct']):>10}")
+
+
+def walkforward_report(trades: list[Trade], bars: pd.DataFrame, cfg: Config):
+    attach_regimes(trades, bars)
+    trades = sorted(trades, key=lambda t: t.entry_time)
+
+    line = "=" * 78
+    print(f"\n{line}\n  WALK-FORWARD / OUT-OF-SAMPLE TEST\n{line}")
+    print("  Hypothesis (fixed in advance): 'long breakouts, only with the")
+    print("  trend (prior close > 200-session SMA)'. Tested on data it was not")
+    print("  derived from. No parameters are fitted -- this is persistence only.")
+
+    # ---- Anchored train/test split at 60% of the timeline ----
+    dates = sorted({t.session for t in trades})
+    split_date = dates[int(len(dates) * 0.60)]
+    train = [t for t in trades if t.session < split_date]
+    test = [t for t in trades if t.session >= split_date]
+
+    hdr = (f"    {'variant':20}{'trades':>6}{'win%':>9}{'PF':>8}"
+           f"{'expectancy':>12}{'net%':>10}")
+    for name, window in (("IN-SAMPLE (train, first 60%)", train),
+                         ("OUT-OF-SAMPLE (test, last 40%)", test)):
+        span = (f"{window[0].session.date()} -> {window[-1].session.date()}"
+                if window else "n/a")
+        print(f"\n  {name}   [{span}]")
+        print(hdr)
+        print("    " + "-" * 60)
+        for label, pred in RULE_VARIANTS.items():
+            print(_variant_row(label, [t for t in window if pred(t)], cfg))
+
+    # ---- Year-by-year folds for the target rule (decay check) ----
+    print("\n  YEAR-BY-YEAR (fold) -- rule: Long + bull-trend")
+    print(f"    {'year':20}{'trades':>6}{'win%':>9}{'PF':>8}"
+          f"{'expectancy':>12}{'net%':>10}")
+    print("    " + "-" * 60)
+    pred = RULE_VARIANTS["Long + bull-trend"]
+    by_year: dict[int, list[Trade]] = {}
+    for t in trades:
+        if pred(t):
+            by_year.setdefault(t.session.year, []).append(t)
+    for yr in sorted(by_year):
+        print(_variant_row(str(yr), by_year[yr], cfg))
+
+    # ---- Honest verdict on the OOS test ----
+    oos = subset_stats([t for t in test if pred(t)], cfg.starting_equity)
+    ins = subset_stats([t for t in train if pred(t)], cfg.starting_equity)
+    print("    " + "-" * 60)
+    print("  READING:")
+    if oos.get("n", 0) < 30:
+        print("    Out-of-sample trade count is thin -- inconclusive.")
+    else:
+        ins_pf = ins.get("pf", 0)
+        oos_pf = oos["pf"]
+        print(f"    In-sample PF {ins_pf:.2f} -> out-of-sample PF {oos_pf:.2f}.")
+        if oos_pf >= 1.2:
+            print("    The rule clears PF 1.2 out-of-sample. Interesting -- but")
+            print("    remember it is long-with-trend, i.e. largely index beta;")
+            print("    compare it honestly against buy-and-hold, not against 0.")
+        elif oos_pf >= 1.0:
+            print("    The rule stays marginally positive OOS but does NOT clear")
+            print("    the 1.2 bar -- consistent with 'long beta', not an edge.")
+        else:
+            print("    The edge DECAYS out-of-sample (OOS PF < 1.0): the in-sample")
+            print("    result was era/selection artifact, not a durable edge.")
+    print(line)
+
+
+# =============================================================================
 # Main
 # =============================================================================
 
@@ -853,24 +978,39 @@ def main():
         cfg.range_str = args.range_str
     os.makedirs(cfg.out_dir, exist_ok=True)
 
-    # Default to the committed multi-year Dukascopy sample when it exists (large,
-    # ~800-trade 15m run out of the box). --csv or --refresh override this.
+    # Default to the committed multi-year Dukascopy sample when it exists. The
+    # committed sample is 15m; higher timeframes (30m/60m) are AGGREGATED from
+    # it, anchored at 09:30, so the opening range stays a true opening bar.
+    # --csv or --refresh override this.
     csv = args.csv
-    multiyear = f"data/ndx_{cfg.interval}_dukascopy.csv"
-    if not csv and not args.refresh and os.path.exists(multiyear):
-        csv = multiyear
-        print(f"Using committed multi-year sample: {multiyear}")
+    base15 = "data/ndx_15m_dukascopy.csv"
+    resample_to = None
+    if not csv and not args.refresh and os.path.exists(base15):
+        if cfg.interval == "15m":
+            csv = base15
+        elif cfg.interval_minutes % 15 == 0:
+            csv = base15                 # load 15m, then aggregate below
+            resample_to = cfg.interval_minutes
+        print(f"Using committed multi-year sample: {base15}")
+        if resample_to:
+            print(f"  aggregating 15m -> {cfg.interval} (anchored at 09:30)")
         print("  (pass --refresh to use the live 60-day Yahoo feed instead)")
 
+    load_interval = "15m" if resample_to else cfg.interval
+    load_cache = "data/ndx_15m.csv" if resample_to else cfg.cache_csv
     print(f"Loading {cfg.interval} bars ...")
-    bars = load_bars(cfg.symbol, cfg.cache_csv, tz=cfg.tz,
-                     interval=cfg.interval, range_str=cfg.range_str,
+    bars = load_bars(cfg.symbol, load_cache, tz=cfg.tz,
+                     interval=load_interval, range_str=cfg.range_str,
                      force_refresh=args.refresh, user_csv=csv)
     # Restrict to the regular NY cash session [09:30, 16:00). Yahoo data is
     # already RTH-only (no-op); 24h sources like Dukascopy CFDs need this so
     # the opening range and the forced 16:00 exit are well-defined.
     bars = bars.between_time(cfg.session_open, cfg.session_close,
                              inclusive="left")
+    # Aggregate to the requested higher timeframe (after RTH filtering, so
+    # buckets stay inside the session and start at 09:30).
+    if resample_to:
+        bars = resample_bars(bars, resample_to)
 
     n_days = bars.index.normalize().nunique()
     print(f"  {len(bars):,} {cfg.interval} bars over {n_days} trading days "
@@ -909,6 +1049,9 @@ def main():
     # ---- REGIME BREAKDOWN: same strategy across market conditions ----
     print_regime_report(trades, bars, cfg)
     save_regime_png(trades, cfg)
+
+    # ---- WALK-FORWARD: test the pre-specified rule out-of-sample ----
+    walkforward_report(trades, bars, cfg)
 
     # ---- SENSITIVITY run: double the slippage ----
     slip2 = cfg.slippage_points * cfg.slippage_sensitivity_mult
