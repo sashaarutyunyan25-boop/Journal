@@ -76,30 +76,50 @@ def strength_table(data):
     return df
 
 
+def _drawdown_pct(equity):
+    """Drawdown series in % of the running peak."""
+    e = np.asarray(equity, float)
+    peak = np.maximum.accumulate(e)
+    return (e - peak) / peak * 100.0
+
+
 def plot_strategy(name, data, rank):
-    fig, ax = plt.subplots(figsize=(11, 5.5))
+    fig, (ax, axd) = plt.subplots(2, 1, figsize=(11, 7),
+                                  gridspec_kw={"height_ratios": [3, 1.4]},
+                                  sharex=True)
     # buy-and-hold (use 15m full-range curve; near-identical across tfs)
     bh = data.get("15m", data[list(data)[0]])["_bh"]
     bh_x = pd.to_datetime(bh["dates"], utc=True).tz_convert(None)
-    ax.plot(bh_x, bh["equity"], color="#999", lw=1.3, alpha=0.8,
-            label=f"Buy & hold  {(bh['equity'][-1]/START-1)*100:+.0f}%")
-    # strategy equity per timeframe
+    bh_dd = _drawdown_pct(bh["equity"])
+    ax.plot(bh_x, bh["equity"], color="#999", lw=1.3, alpha=0.85,
+            label=f"Buy & hold  {(bh['equity'][-1]/START-1)*100:+.0f}%  "
+                  f"(maxDD {bh_dd.min():.0f}%)")
+    axd.plot(bh_x, bh_dd, color="#999", lw=1.0, alpha=0.8)
+    # strategy equity + drawdown per timeframe
     for tf in TFS:
         s = data.get(tf, {}).get("strategies", {}).get(name)
         if not s or not s["dates"]:
             continue
         x = pd.to_datetime(s["dates"], utc=True).tz_convert(None)
-        pf = s["pf"]
+        dd = _drawdown_pct(s["equity"])
         ax.plot(x, s["equity"], color=COLORS[tf], lw=1.5,
-                label=f"{tf}: PF {pf:.2f}, {s['net_pct']*100:+.0f}%, "
-                      f"rand {s['rnd_pct']:.0f}pct, n{s['n']} [{s['verdict']}]")
+                label=f"{tf}: PF {s['pf']:.2f}, {s['net_pct']*100:+.0f}%, "
+                      f"maxDD {dd.min():.0f}%, rand {s['rnd_pct']:.0f}pct, "
+                      f"n{s['n']} [{s['verdict']}]")
+        axd.plot(x, dd, color=COLORS[tf], lw=1.2)
     ax.axhline(START, color="#bbb", ls="--", lw=0.8)
     ax.set_title(f"#{rank}  {name}  --  timeframes vs buy-and-hold (after costs)")
     ax.set_ylabel("Equity ($)")
-    ax.xaxis.set_major_locator(mdates.YearLocator())
-    ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
     ax.legend(loc="upper left", fontsize=8)
     ax.grid(alpha=0.25)
+    # drawdown panel
+    axd.axhline(-8, color="#c53030", ls=":", lw=0.9, alpha=0.7,
+                label="−8% kill line")
+    axd.set_ylabel("Drawdown (%)")
+    axd.grid(alpha=0.25)
+    axd.legend(loc="lower left", fontsize=7)
+    axd.xaxis.set_major_locator(mdates.YearLocator())
+    axd.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
     fig.tight_layout()
     os.makedirs(OUT, exist_ok=True)
     path = f"{OUT}/{rank:02d}_{name}.png"

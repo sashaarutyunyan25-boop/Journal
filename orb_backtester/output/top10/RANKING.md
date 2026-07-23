@@ -21,6 +21,6 @@ Strength = mean profit factor across timeframes with >=300 trades, tie-broken by
 
 - atr_extreme_fade (max n=7)
 - range_expansion_inside (max n=139)
-- bollinger_fade (max n=243)
 - ma_crossover (max n=190)
 - outlier_bar_fade (max n=46)
+- bollinger_fade (max n=243)
