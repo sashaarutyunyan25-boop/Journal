@@ -55,14 +55,18 @@ class Config:
     # ---- Data ----
     symbol: str = "^NDX"                 # Nasdaq-100 index (NQ price scale)
     tz: str = "America/New_York"         # DST-aware session timezone
-    cache_csv: str = "data/ndx_5m.csv"   # reproducible local cache
-    range_str: str = "60d"               # Yahoo max for 5m data
+    interval: str = "15m"                # bar timeframe (e.g. "5m", "15m")
+    cache_csv: str = ""                  # auto-derived from interval if blank
+    range_str: str = "60d"               # Yahoo max for sub-hourly data
 
     # ---- Session (New York) ----
     session_open: str = "09:30"
     session_close: str = "16:00"
     or_start: str = "09:30"              # opening range start
     or_end: str = "09:45"                # opening range end (exclusive close)
+    #   The opening range is 09:30-09:45 regardless of timeframe. On 15m that is
+    #   a SINGLE bar (the 09:30 bar); on 5m it is three bars. The code derives
+    #   the expected bar count from the interval, so no rule changes are needed.
     no_entry_after: str = "15:30"        # no NEW entries after this fill time
 
     # ---- Strategy ----
@@ -90,6 +94,20 @@ class Config:
     out_dir: str = "output"
     trades_csv: str = "output/trades.csv"
     equity_png: str = "output/equity_curve.png"
+
+    def __post_init__(self):
+        # Derive a per-timeframe cache filename so 5m and 15m don't collide.
+        if not self.cache_csv:
+            self.cache_csv = f"data/ndx_{self.interval}.csv"
+
+    @property
+    def interval_minutes(self) -> int:
+        s = self.interval.strip().lower()
+        if s.endswith("m"):
+            return int(s[:-1])
+        if s.endswith("h"):
+            return int(s[:-1]) * 60
+        raise ValueError(f"Unsupported interval: {self.interval}")
 
 
 # =============================================================================
@@ -142,6 +160,12 @@ def run_backtest(bars: pd.DataFrame, cfg: Config,
     t_or_end = _t(cfg.or_end)
     t_no_entry = _t(cfg.no_entry_after)
 
+    # How many bars should make up the opening range at this timeframe?
+    # 09:30-09:45 = 15 min -> three 5m bars, or one 15m bar.
+    or_minutes = (pd.Timestamp(f"2000-01-01 {cfg.or_end}") -
+                  pd.Timestamp(f"2000-01-01 {cfg.or_start}")).seconds // 60
+    expected_or_bars = max(1, or_minutes // cfg.interval_minutes)
+
     risk_dollars = cfg.risk_pct * cfg.starting_equity
 
     trades: list[Trade] = []
@@ -154,8 +178,9 @@ def run_backtest(bars: pd.DataFrame, cfg: Config,
         # --- Build the opening range from bars whose START is in [09:30, 09:45)
         or_bars = day[(day.index.time >= t_or_start) &
                       (day.index.time < t_or_end)]
-        # Need the full 3-bar range (09:30, 09:35, 09:40). Skip odd/half days.
-        if len(or_bars) < 3:
+        # Need the full opening range (3 bars on 5m, 1 bar on 15m). Skip
+        # odd/half days that are missing the opening bars.
+        if len(or_bars) < expected_or_bars:
             continue
         or_high = or_bars["high"].max()
         or_low = or_bars["low"].min()
@@ -637,17 +662,24 @@ def main():
     cfg = Config()
     os.makedirs(cfg.out_dir, exist_ok=True)
 
-    print("Loading 5-minute bars ...")
+    print(f"Loading {cfg.interval} bars ...")
     bars = load_bars(cfg.symbol, cfg.cache_csv, tz=cfg.tz,
-                     range_str=cfg.range_str, force_refresh=args.refresh,
-                     user_csv=args.csv)
+                     interval=cfg.interval, range_str=cfg.range_str,
+                     force_refresh=args.refresh, user_csv=args.csv)
     n_days = bars.index.normalize().nunique()
-    print(f"  {len(bars):,} bars over {n_days} trading days "
+    print(f"  {len(bars):,} {cfg.interval} bars over {n_days} trading days "
           f"({bars.index.min().date()} -> {bars.index.max().date()})")
     if n_days < 120:
-        print(f"  NOTE: only {n_days} trading days available (free 5m data is")
-        print("        capped ~60 days). This is a SMALL sample -- treat the")
-        print("        annualised figure as indicative, not statistically firm.")
+        src = "your CSV" if args.csv else "free Yahoo sub-hourly data"
+        print(f"  NOTE: only {n_days} trading days available from {src}.")
+        if not args.csv:
+            print("        Yahoo caps 15m/5m history at ~60 days, so at most")
+            print("        ~60 trades (one per session) are possible here.")
+            print("        Reaching ~800 trades needs ~3.2 years of 15m bars,")
+            print("        which no free/no-key source provides -- supply your")
+            print("        own via --csv to run the full 800-trade sample.")
+        print("        This is a SMALL sample -- treat annualised figures as")
+        print("        indicative, not statistically firm.")
 
     # ---- BASELINE run (exactly as specified, once) ----
     trades = run_backtest(bars, cfg)

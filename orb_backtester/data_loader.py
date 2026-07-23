@@ -37,17 +37,22 @@ YAHOO_HOSTS = [
 _HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 
 
-def fetch_yahoo_5m(symbol: str, range_str: str = "60d",
-                   tz: str = "America/New_York") -> pd.DataFrame:
-    """Download 5-minute RTH bars for `symbol` from Yahoo Finance.
+def fetch_yahoo(symbol: str, interval: str = "5m", range_str: str = "60d",
+                tz: str = "America/New_York") -> pd.DataFrame:
+    """Download intraday RTH bars for `symbol` from Yahoo Finance.
 
     Returns a DataFrame indexed by tz-aware timestamps (in `tz`) with columns
     open, high, low, close. Regular hours only (includePrePost=false).
+
+    NOTE ON HISTORY: Yahoo caps all sub-hourly intervals (1m..30m, incl. 15m)
+    at ~60 calendar days; older requests return HTTP 422. Only 1h reaches
+    ~730 days. There is no free, no-key source for multi-year 15-minute bars,
+    so a large trade count (e.g. 800 sessions) requires supplying your own CSV.
     """
     last_err = None
     for host in YAHOO_HOSTS:
         url = f"{host}/v8/finance/chart/{symbol}"
-        params = {"interval": "5m", "range": range_str,
+        params = {"interval": interval, "range": range_str,
                   "includePrePost": "false"}
         for attempt in range(4):
             try:
@@ -79,7 +84,8 @@ def _parse_chart_json(j: dict, tz: str) -> pd.DataFrame:
 
 
 def load_bars(symbol: str, cache_csv: str, tz: str = "America/New_York",
-              range_str: str = "60d", force_refresh: bool = False,
+              interval: str = "5m", range_str: str = "60d",
+              force_refresh: bool = False,
               user_csv: str | None = None) -> pd.DataFrame:
     """Load 5-minute bars, preferring (in order): a user CSV, then a cached
     CSV, then a fresh Yahoo download (which is then cached).
@@ -93,7 +99,7 @@ def load_bars(symbol: str, cache_csv: str, tz: str = "America/New_York",
     if os.path.exists(cache_csv) and not force_refresh:
         return _read_csv(cache_csv, tz)
 
-    df = fetch_yahoo_5m(symbol, range_str=range_str, tz=tz)
+    df = fetch_yahoo(symbol, interval=interval, range_str=range_str, tz=tz)
     os.makedirs(os.path.dirname(cache_csv) or ".", exist_ok=True)
     out = df.copy()
     out.index = out.index.tz_convert("UTC")
@@ -124,6 +130,6 @@ def _read_csv(path: str, tz: str) -> pd.DataFrame:
 
 if __name__ == "__main__":
     # Quick manual test.
-    d = fetch_yahoo_5m("^NDX")
+    d = fetch_yahoo("^NDX", interval="15m")
     print(d.shape, d.index.min(), d.index.max())
     print(d.head())

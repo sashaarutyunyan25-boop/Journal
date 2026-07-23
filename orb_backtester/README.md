@@ -16,20 +16,41 @@ python orb_backtester.py --csv my_nq.csv # use your own 5m CSV
 Outputs: a full report to stdout, `output/trades.csv` (per-trade log),
 `output/equity_curve.png` (equity + drawdown plot).
 
-## The result (baseline run, as of the committed data cache)
+## The result (baseline run, 15-minute timeframe)
 
 **REJECT.** The strategy has no edge under realistic costs.
 
-| Metric | Strategy | Nasdaq-100 buy & hold |
+| Metric | Strategy (15m) | Nasdaq-100 buy & hold |
 |---|---|---|
 | Trades | 60 | — |
-| Win rate | 48.3% | — |
-| Profit factor | **0.70** | — |
-| Expectancy / trade | **−$146** | — |
-| Net profit | −8.77% | +6.45% |
-| Annualised return | −32% | +30% |
-| Max drawdown | −12.9% | −8.0% |
-| Return / \|drawdown\| | −2.50 | 3.81 |
+| Win rate | 46.7% | — |
+| Profit factor | **0.65** | — |
+| Expectancy / trade | **−$156** | — |
+| Net profit | −9.35% | +6.41% |
+| Annualised return | −34% | +30% |
+| Max drawdown | −10.6% | −7.9% |
+| Return / \|drawdown\| | −3.21 | 3.80 |
+
+(The 5-minute variant is similar: PF 0.70, −8.8% net. Set `interval` in the
+`Config` block to switch; results are cached per timeframe.)
+
+## About trade count (why not 800 here)
+
+The strategy takes **one trade per session**, so N trades needs N trading
+days. Free, no-key intraday data (Yahoo) is **capped at ~60 days for all
+sub-hourly intervals including 15m** — older requests return HTTP 422 — so at
+most ~60 trades are possible from the auto-downloader. Reaching **~800 trades
+needs ~3.2 years of 15-minute bars**, which no free/no-key source provides.
+Fabricating or resampling that data would be exactly the kind of dishonesty
+this project exists to avoid.
+
+To run the full 800-trade sample, supply your own multi-year 15m export:
+
+```bash
+python orb_backtester.py --csv nq_15m_3y.csv   # columns: timestamp,open,high,low,close
+```
+
+Everything (metrics, sizing, benchmark, verdict) scales to any sample size.
 
 All four pre-committed kill criteria fail: profit factor < 1.2, loses to
 buy-and-hold on a risk-adjusted basis, drawdown breaches a ~10% prop limit, and
@@ -71,8 +92,8 @@ All parameters live in the `Config` dataclass at the top of
 
 ## Data & its limitation (read this)
 
-Data is the **actual Nasdaq-100 index `^NDX`** pulled from Yahoo Finance at
-5-minute resolution, regular trading hours only. `^NDX` (~27k–30k) trades at the
+Data is the **actual Nasdaq-100 index `^NDX`** pulled from Yahoo Finance
+(15-minute bars by default), regular trading hours only. `^NDX` (~27k–30k) trades at the
 same price scale as NQ futures, so the spec's NQ cost model ($20/point, 0.25
 tick, 1-point slippage) applies directly, and it is literally "the index
 itself" named in the brief.
@@ -88,7 +109,9 @@ multi-year NQ 5-minute export via `--csv` (columns:
 ## Strategy rules implemented (baseline)
 
 - Session: New York 09:30–16:00 ET (DST-aware via `America/New_York`).
-- Opening range: 09:30–09:45 (three 5-min bars); high/low locked at 09:45.
+- Opening range: 09:30–09:45; high/low locked at 09:45. On the 15m timeframe
+  this is a single bar (the 09:30 bar); on 5m it is three bars. The bar count
+  is derived from the interval, so the rule is unchanged across timeframes.
 - Entry: first bar to **close** beyond OR_High (long) / OR_Low (short); fill at
   next bar's open. One trade per session, no re-entries, no entries after 15:30.
 - Stop: full opposite side of the range (OR_Low for longs, OR_High for shorts).
@@ -100,5 +123,5 @@ multi-year NQ 5-minute export via `--csv` (columns:
 
 - `orb_backtester.py` — the backtester + CONFIG + reporting. Runnable directly.
 - `data_loader.py` — Yahoo 5m fetch, CSV cache, and user-CSV loader.
-- `data/ndx_5m.csv` — cached 5-minute bars (UTC) for reproducibility.
+- `data/ndx_15m.csv`, `data/ndx_5m.csv` — cached bars (UTC), one per timeframe.
 - `output/trades.csv`, `output/equity_curve.png` — generated outputs.
