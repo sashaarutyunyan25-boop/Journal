@@ -30,10 +30,8 @@ START = 25_000.0
 SURFACE = "#fcfcfb"
 INK, INK2 = "#0b0b0b", "#52514e"
 LIMIT_COL = "#e34948"
-# high-contrast, CVD-aware categorical order (dataviz default ramps + 2 extras)
-PALETTE = ["#2a78d6", "#eb6834", "#1baf7a", "#4a3aa7", "#e34948",
-           "#e87ba4", "#008300", "#a86a2a", "#2a78d6", "#eb6834"]
-DASH = ["-"] * 8 + [(0, (6, 2)), (0, (6, 2))]  # slots 9-10 reuse hues w/ dashes
+SURV_COL = "#2a78d6"   # survived the 10% rule (blue)
+FAIL_COL = "#eb6834"   # account closed (orange) -- blue/orange is the CVD-safe pair
 
 
 def run_all_daily():
@@ -62,6 +60,17 @@ def drawdown_pct(eq: pd.Series) -> pd.Series:
     return (eq - peak) / START * 100.0
 
 
+def _breach_point(res, eq_weekly):
+    """Return (timestamp, equity) where the account was closed, else None."""
+    if not res.failed or not res.trades:
+        return None
+    t = pd.Timestamp(res.trades[-1].exit_time).tz_localize(None)
+    idx = eq_weekly.index
+    pos = idx.searchsorted(t)
+    pos = min(pos, len(idx) - 1)
+    return idx[pos], eq_weekly.iloc[pos]
+
+
 def plot(df, results, bh_ret):
     ranked = sorted(results, key=lambda r: r.metrics["net_return_pct"], reverse=True)[:10]
 
@@ -71,66 +80,60 @@ def plot(df, results, bh_ret):
         "figure.facecolor": SURFACE, "axes.facecolor": SURFACE,
         "text.color": INK, "axes.labelcolor": INK2, "xtick.color": INK2, "ytick.color": INK2,
     })
-    fig, (ax1, ax2) = plt.subplots(
-        2, 1, figsize=(12, 8.6), sharex=True, height_ratios=[1.55, 1],
-        gridspec_kw={"hspace": 0.12},
-    )
+    fig, axes = plt.subplots(5, 2, figsize=(13, 13.5), sharex=True, sharey=True)
+    fig.subplots_adjust(hspace=0.55, wspace=0.09, top=0.9, bottom=0.075, left=0.075, right=0.985)
 
     for i, res in enumerate(ranked):
+        ax = axes[i // 2, i % 2]
         eq = weekly(res.equity)
-        dd = drawdown_pct(eq)
-        col, ls = PALETTE[i], DASH[i]
-        lw = 2.4 if not res.failed else 1.7           # survivors thicker
         m = res.metrics
-        tag = "survived" if not res.failed else "failed"
-        label = f"{i+1}. {res.name}  ({m['net_return_pct']:+.1f}%, {tag})"
-        ax1.plot(eq.index, eq.values, color=col, ls=ls, lw=lw, label=label,
-                 zorder=5 if not res.failed else 3, solid_capstyle="round")
-        ax2.plot(dd.index, dd.values, color=col, ls=ls, lw=lw,
-                 zorder=5 if not res.failed else 3, solid_capstyle="round")
+        col = SURV_COL if not res.failed else FAIL_COL
+        status = "SURVIVED" if not res.failed else "ACCOUNT CLOSED"
 
-    # reference lines
-    for ax, y in [(ax1, START), (ax1, START * 0.90)]:
-        pass
-    ax1.axhline(START, color=INK2, lw=0.9, ls=":", alpha=0.7)
-    ax1.axhline(START * 0.90, color=LIMIT_COL, lw=1.1, ls=(0, (4, 3)), alpha=0.9)
-    ax1.text(df.index[0].tz_localize(None), START * 0.90, "  10% drawdown limit ($22,500)",
-             color=LIMIT_COL, fontsize=9, va="bottom", ha="left")
-    ax1.text(df.index[0].tz_localize(None), START, "  start $25,000", color=INK2,
-             fontsize=9, va="bottom", ha="left", alpha=0.8)
-    ax1.set_ylabel("Account equity ($)")
-    ax1.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"${v:,.0f}"))
-    ax1.set_ylim(21_800, 33_000)
-    ax1.set_title("Ten best strategies by net return — MES \\$5/pt, \\$25k prop rules  ·  daily, 2005–2026",
-                  fontsize=13, fontweight="bold", color=INK, loc="left", pad=10)
-    ax1.grid(axis="y", color="#e9e9e4", lw=0.7)
-    for s in ("top", "right"):
-        ax1.spines[s].set_visible(False)
-    ax1.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False, fontsize=9.5,
-               title="ranked by net return", title_fontsize=9.5, alignment="left")
+        # reference lines
+        ax.axhline(START, color=INK2, lw=0.8, ls=":", alpha=0.55)
+        ax.axhline(START * 0.90, color=LIMIT_COL, lw=1.0, ls=(0, (4, 3)), alpha=0.8)
+        # underwater shade: distance below running peak
+        peak = eq.cummax()
+        ax.fill_between(eq.index, eq.values, peak.values, color=col, alpha=0.10, lw=0)
+        ax.plot(eq.index, eq.values, color=col, lw=1.9, solid_capstyle="round", zorder=4)
 
-    ax2.axhline(-10, color=LIMIT_COL, lw=1.1, ls=(0, (4, 3)), alpha=0.9)
-    ax2.text(df.index[-1].tz_localize(None), -10, "10% limit  ", color=LIMIT_COL,
-             fontsize=9, va="center", ha="right")
-    ax2.axhline(0, color=INK2, lw=0.8, alpha=0.5)
-    ax2.set_ylabel("Drawdown (% of start)")
-    ax2.set_ylim(-12.5, 1.0)
-    ax2.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0f}%"))
-    ax2.grid(axis="y", color="#e9e9e4", lw=0.7)
-    for s in ("top", "right"):
-        ax2.spines[s].set_visible(False)
-    ax2.xaxis.set_major_locator(mdates.YearLocator(2))
-    ax2.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
-    ax2.set_xlabel("Weekly-resampled equity  ·  thick line = survived the 10% rule, thin = account closed (flatlines at breach)")
+        bp = _breach_point(res, eq)
+        if bp is not None:
+            ax.scatter([bp[0]], [bp[1]], s=42, color=LIMIT_COL, zorder=6,
+                       edgecolor=SURFACE, linewidth=1.4)
+
+        ax.set_title(f"{i+1}.  {res.name}", fontsize=11, fontweight="bold",
+                     color=INK, loc="left", pad=15)
+        ax.text(0.0, 1.045, f"{m['net_return_pct']:+.1f}%   ·   max DD {m['max_dd_pct']:.1f}%   ·   {status}",
+                transform=ax.transAxes, fontsize=9.5, color=col, fontweight="bold", va="bottom")
+
+        ax.set_ylim(21_600, 33_200)
+        ax.grid(axis="y", color="#edece7", lw=0.6)
+        ax.yaxis.set_major_locator(plt.MultipleLocator(4000))
+        ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"${v/1000:.0f}k"))
+        ax.xaxis.set_major_locator(mdates.YearLocator(5))
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
+        for s in ("top", "right"):
+            ax.spines[s].set_visible(False)
+
+    fig.suptitle("Ten best strategies — account equity under \\$25k / 10% prop rules  (MES \\$5/pt, daily 2005–2026)",
+                 fontsize=15, fontweight="bold", color=INK, x=0.075, ha="left", y=0.965)
+    fig.text(0.075, 0.935,
+             "Ranked by net return · weekly equity · dotted = \\$25k start · red dashed = 10% limit "
+             "· red dot = account closed · shaded = drawdown below peak",
+             fontsize=10, color=INK2, ha="left")
 
     surv = [r.name for r in results if not r.failed]
-    fig.text(0.008, 0.006,
-             f"Only {len(surv)} of {len(results)} strategies survived the 10% drawdown rule: {', '.join(surv)}.   "
-             f"Buy & hold (1 unsized contract) returned {bh_ret:+.0f}% (ends ~$56k) — off this risk scale, so not plotted.",
-             fontsize=8.5, color=INK2)
+    fig.text(0.075, 0.028,
+             f"Only {len(surv)} of {len(results)} strategies survived the 10% drawdown rule: {', '.join(surv)}.",
+             fontsize=9.5, color=INK, fontweight="bold", ha="left")
+    fig.text(0.075, 0.008,
+             f"Buy & hold (1 unsized contract) returned {bh_ret:+.0f}% over the same window (ends ~$56k) — a different risk scale, so not shown here.",
+             fontsize=9, color=INK2, ha="left")
 
     out = os.path.join(RESULTS_DIR, "top10_equity_drawdown.png")
-    fig.savefig(out, dpi=185, bbox_inches="tight", facecolor=SURFACE)
+    fig.savefig(out, dpi=175, facecolor=SURFACE)
     print("wrote", out)
     for i, r in enumerate(ranked):
         print(f"  {i+1:2d}. {r.name:34s} {r.metrics['net_return_pct']:+6.1f}%  DD {r.metrics['max_dd_pct']:4.1f}%  "
