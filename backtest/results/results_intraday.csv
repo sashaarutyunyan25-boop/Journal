@@ -1,0 +1,11 @@
+category,strategy,trades,net_return_pct,cagr_pct,sharpe,max_dd_pct_start,win_rate_pct,profit_factor,prop_status,final_equity,note
+intraday,Opening Range Breakout 5m,19,-8.44,-36.06,-4.51,10.19,15.8,0.27,FAILED (DD breach),22890.0,OR window = 5 min | ~60-day sample
+intraday,Opening Range Breakout 15m,26,-8.59,-36.61,-4.02,10.2,19.2,0.41,FAILED (DD breach),22852.0,OR window = 15 min | ~60-day sample
+intraday,Opening Range Breakout 30m,31,-7.79,-33.73,-3.74,10.07,19.4,0.47,FAILED (DD breach),23052.0,OR window = 30 min | ~60-day sample
+intraday,Opening Range Breakout 60m,46,-7.98,-34.41,-2.34,10.17,30.4,0.63,FAILED (DD breach),23005.0,OR window = 60 min | ~60-day sample
+intraday,Opening Range Reversal (30m),66,-9.82,-40.79,-4.64,10.08,54.5,0.56,FAILED (DD breach),22546.0,fade failed breakout | ~60-day sample
+intraday,Initial Balance Breakout (1h),46,-7.98,-34.41,-2.34,10.17,30.4,0.63,FAILED (DD breach),23005.0, | ~60-day sample
+intraday,VWAP Mean Reversion,56,-9.62,-40.15,-4.16,10.32,42.9,0.54,FAILED (DD breach),22594.0, | ~60-day sample
+intraday,VWAP Trend,38,-6.74,-29.8,-3.28,10.2,28.9,0.44,FAILED (DD breach),23316.0, | ~60-day sample
+intraday,Overnight Range Breakout,21,-8.92,-37.74,-5.47,10.11,14.3,0.26,FAILED (DD breach),22771.0,overnight range from extended hours | 60-day sample
+intraday,Overnight Range Mean Reversion,133,0.98,5.08,0.33,9.74,46.6,1.02,SURVIVED,25246.0,overnight range from extended hours | 60-day sample
