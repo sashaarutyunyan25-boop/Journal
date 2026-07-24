@@ -39,27 +39,28 @@ SURFACE, INK, INK2 = "#fcfcfb", "#0b0b0b", "#52514e"
 LIMIT_COL = "#e34948"
 SURV_COL, FAIL_COL = "#2a78d6", "#eb6834"
 
-# Realistic execution: 1 ES tick (0.25 pt) of slippage per side, instead of the
-# brief's 1.0-point assumption which is ~4 ticks and swamps every intraday edge.
+# Bigger sample: 1-hour bars reach back ~730 days (~2.4 years, ~600 trading
+# days) vs the 60-day cap on 5-minute bars. Hourly is too coarse for the 90-min
+# kill zones, so this run covers the full Asia/London/New York sessions.
+INTERVAL = "1h"
+LOOKBACK = "730d"
+BAR_MIN = 60          # minutes per bar (drives opening-range window sizing)
+
+# Realistic execution: 1 ES tick (0.25 pt) of slippage per side.
 SLIP = 0.25
 
 # Trading windows in US/Eastern. (name, start, end, crosses_midnight, base-session).
-# Full sessions plus the two classic "kill zones" where these setups are designed
-# to fire (London open, New York open). Windows may overlap -- each is its own
-# independent $25k backtest.
 WINDOWS = [
-    ("Asia",        dt.time(18, 0), dt.time(3, 0),  True,  "Asia"),
-    ("London",      dt.time(3, 0),  dt.time(8, 0),  False, "London"),
-    ("London Open", dt.time(3, 0),  dt.time(5, 0),  False, "London"),
-    ("New York",    dt.time(8, 0),  dt.time(17, 0), False, "New York"),
-    ("NY Open",     dt.time(9, 30), dt.time(11, 0), False, "New York"),
+    ("Asia",     dt.time(18, 0), dt.time(3, 0),  True,  "Asia"),
+    ("London",   dt.time(3, 0),  dt.time(8, 0),  False, "London"),
+    ("New York", dt.time(8, 0),  dt.time(17, 0), False, "New York"),
 ]
 SESSION_COL = {"Asia": "#1baf7a", "London": "#4a3aa7", "New York": "#2a78d6"}
 BASE_OF = {name: base for name, _, _, _, base in WINDOWS}
 
 # strategies whose entries move against them first -> wider stop / smaller size
 WIDE_STOP = {"VWAP Mean Reversion", "RSI(2) MR", "Bollinger MR", "Z-Score MR",
-             "ORB Reversal 15m", "ORB Reversal 30m"}
+             "ORB Reversal 1h", "ORB Reversal 2h"}
 
 
 # --------------------------------------------------------------------------- #
@@ -111,7 +112,7 @@ def _vwap(sub, key):
 
 def orb(sub, key, minutes, reversal=False):
     bar_idx, se = _meta(sub, key)
-    k = max(1, minutes // 5)
+    k = max(1, minutes // BAR_MIN)          # opening-range window in bars
     inwin = bar_idx < k
     or_hi = sub["high"].where(inwin).groupby(key).cummax().ffill()
     or_lo = sub["low"].where(inwin).groupby(key).cummin().ffill()
@@ -199,17 +200,16 @@ def momentum_breakout(sub, key, n=12):
 
 
 SUITE = [
-    ("ORB 5m", lambda s, k: orb(s, k, 5)),
-    ("ORB 15m", lambda s, k: orb(s, k, 15)),
-    ("ORB 30m", lambda s, k: orb(s, k, 30)),
-    ("ORB Reversal 15m", lambda s, k: orb(s, k, 15, reversal=True)),
-    ("ORB Reversal 30m", lambda s, k: orb(s, k, 30, reversal=True)),
+    ("ORB 1h", lambda s, k: orb(s, k, 60)),
+    ("ORB 2h", lambda s, k: orb(s, k, 120)),
+    ("ORB Reversal 1h", lambda s, k: orb(s, k, 60, reversal=True)),
+    ("ORB Reversal 2h", lambda s, k: orb(s, k, 120, reversal=True)),
     ("VWAP Mean Reversion", vwap_mr),
     ("VWAP Trend", vwap_trend),
     ("RSI(2) MR", rsi2),
     ("Bollinger MR", boll_mr),
     ("Z-Score MR", zscore),
-    ("Momentum Breakout (12-bar)", momentum_breakout),
+    ("Momentum Breakout (4-bar)", lambda s, k: momentum_breakout(s, k, n=4)),
 ]
 
 
@@ -217,7 +217,7 @@ SUITE = [
 #  Run                                                                         #
 # --------------------------------------------------------------------------- #
 def run():
-    full = datamod.get_intraday(SYMBOL, "5m", "60d", include_prepost=True)
+    full = datamod.get_intraday(SYMBOL, INTERVAL, LOOKBACK, include_prepost=True)
     results = []      # (name, window, res)
     for wname, start, end, crosses, _base in WINDOWS:
         sub, key = window_frame(full, start, end, crosses)
@@ -233,13 +233,13 @@ def run():
     return full, results
 
 
-def to_rows(results):
+def to_rows(results, n_days):
     rows = []
     for name, sname, res in results:
         m = res.metrics
         rows.append({
             "strategy": name, "window": sname, "trades": m["trades"],
-            "trades_per_day": round(m["trades"] / 59.0, 2),
+            "trades_per_day": round(m["trades"] / max(n_days, 1), 2),
             "net_return_pct": round(m["net_return_pct"], 2),
             "sharpe": round(m["sharpe"], 2),
             "max_dd_pct": round(m["max_dd_pct"], 2),
@@ -256,7 +256,7 @@ def daily_equity(res):
     return eq.resample("D").last().ffill()
 
 
-def plot_top10(full, results):
+def plot_top10(full, results, n_days):
     ranked = sorted(results, key=lambda t: t[2].metrics["net_return_pct"], reverse=True)[:10]
     plt.rcParams.update({
         "font.size": 11, "font.family": "DejaVu Sans",
@@ -298,28 +298,28 @@ def plot_top10(full, results):
         ax.set_title(f"{i+1}.  {name}  ·  {sname}", fontsize=11, fontweight="bold",
                      color=INK, loc="left", pad=15)
         ax.text(0.0, 1.045,
-                f"{m['net_return_pct']:+.1f}%  ·  {m['trades']} trades ({m['trades']/59:.1f}/day)  ·  "
+                f"{m['net_return_pct']:+.1f}%  ·  {m['trades']} trades ({m['trades']/max(n_days,1):.1f}/day)  ·  "
                 f"DD {m['max_dd_pct']:.1f}%  ·  {status}",
                 transform=ax.transAxes, fontsize=9, color=col, fontweight="bold", va="bottom")
         ax.set_ylim(ylo, yhi)
         ax.grid(axis="y", color="#edece7", lw=0.6)
         ax.yaxis.set_major_locator(plt.MultipleLocator(1000))
         ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"${v/1000:.0f}k"))
-        ax.xaxis.set_major_locator(mdates.MonthLocator())
-        ax.xaxis.set_major_formatter(mdates.DateFormatter("%b"))
+        ax.xaxis.set_major_locator(mdates.MonthLocator((1, 7)))
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %y"))
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
 
-    fig.suptitle("Ten best session setups — account equity under \\$25k / 10% prop rules  (MES \\$5/pt, 5-min)",
+    fig.suptitle("Ten best session setups — account equity under \\$25k / 10% prop rules  (MES \\$5/pt, hourly)",
                  fontsize=15, fontweight="bold", color=INK, x=0.075, ha="left", y=0.965)
     n_surv = sum(1 for _, _, r in results if not r.failed)
     fig.text(0.075, 0.935,
-             "Full sessions + London-open & NY-open kill zones · realistic 1-tick (0.25 pt) slippage · "
-             f"as many trades/day as setups fire · {n_surv}/{len(results)} combos survived the 10% rule",
+             "Asia / London / New York full sessions · hourly bars, ~2.4 years · realistic 1-tick (0.25 pt) "
+             f"slippage · as many trades/day as setups fire · {n_surv}/{len(results)} combos survived the 10% rule",
              fontsize=9.5, color=INK2, ha="left")
-    span = f"{full.index[0].tz_convert('America/New_York').strftime('%b %d')} – " \
-           f"{full.index[-1].tz_convert('America/New_York').strftime('%b %d, %Y')}"
-    fig.text(0.075, 0.028, f"ES=F 5-minute bars, ~59 trading days ({span}) — small sample, indicative only.",
+    span = f"{full.index[0].tz_convert('America/New_York').strftime('%b %Y')} – " \
+           f"{full.index[-1].tz_convert('America/New_York').strftime('%b %Y')}"
+    fig.text(0.075, 0.028, f"ES=F 1-hour bars, ~{n_days} trading days ({span}) — the largest intraday sample Yahoo serves.",
              fontsize=9.5, color=INK, fontweight="bold", ha="left")
 
     out = os.path.join(RESULTS_DIR, "top10_sessions.png")
@@ -330,9 +330,11 @@ def plot_top10(full, results):
 
 if __name__ == "__main__":
     full, results = run()
-    tbl = to_rows(results)
+    n_days = full.index.tz_convert("America/New_York").normalize().nunique()
+    tbl = to_rows(results, n_days)
     tbl.to_csv(os.path.join(RESULTS_DIR, "sessions_ranked.csv"), index=False)
     pd.set_option("display.width", 170)
+    print(f"Sample: ~{n_days} trading days")
     print(tbl.head(12).to_string(index=False))
     print(f"\nSurvived: {(tbl.prop_status=='SURVIVED').sum()} of {len(tbl)} combos")
-    plot_top10(full, results)
+    plot_top10(full, results, n_days)
