@@ -128,10 +128,14 @@ def run_backtest(df: pd.DataFrame, signals: pd.DataFrame, cfg: Config, name: str
 
     # session boundaries (for intraday forced-close-at-close)
     if cfg.session_exit:
-        days = idx.tz_convert("America/New_York").normalize() if idx.tz is not None else idx.normalize()
-        session_end = np.zeros(len(df), bool)
-        session_end[:-1] = days[1:].to_numpy() != days[:-1].to_numpy()
-        session_end[-1] = True
+        if "session_end" in signals:
+            # caller-supplied session boundaries (e.g. Asia/London/NY windows)
+            session_end = signals["session_end"].to_numpy(bool)
+        else:
+            days = idx.tz_convert("America/New_York").normalize() if idx.tz is not None else idx.normalize()
+            session_end = np.zeros(len(df), bool)
+            session_end[:-1] = days[1:].to_numpy() != days[:-1].to_numpy()
+            session_end[-1] = True
     else:
         session_end = np.zeros(len(df), bool)
 
