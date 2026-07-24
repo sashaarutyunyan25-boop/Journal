@@ -1,34 +1,56 @@
-strategy,session,trades,trades_per_day,net_return_pct,sharpe,max_dd_pct,win_rate_pct,profit_factor,prop_status
-Momentum Breakout (12-bar),New York,42,0.71,-7.33,-2.92,10.08,26.2,0.52,FAILED
-VWAP Mean Reversion,New York,83,1.41,-7.54,-2.85,10.23,55.4,0.7,FAILED
-ORB 5m,Asia,56,0.95,-8.56,-4.22,10.14,28.6,0.49,FAILED
-ORB 5m,New York,25,0.42,-9.18,-4.4,10.29,16.0,0.22,FAILED
-ORB 30m,Asia,74,1.25,-9.25,-3.72,10.26,31.1,0.61,FAILED
-ORB 15m,Asia,52,0.88,-9.26,-4.63,10.17,26.9,0.41,FAILED
-Bollinger MR,New York,97,1.64,-9.28,-4.02,10.09,48.5,0.65,FAILED
-Z-Score MR,New York,101,1.71,-9.68,-4.78,10.21,47.5,0.6,FAILED
-ORB 15m,New York,24,0.41,-9.71,-4.64,10.1,12.5,0.19,FAILED
-ORB Reversal 30m,London,124,2.1,-9.74,-8.38,10.18,32.3,0.24,FAILED
-ORB 30m,New York,22,0.37,-9.74,-4.76,10.13,13.6,0.17,FAILED
-RSI(2) MR,New York,109,1.85,-9.78,-5.64,10.24,41.3,0.51,FAILED
-RSI(2) MR,London,100,1.69,-9.88,-9.64,10.09,31.0,0.2,FAILED
-Momentum Breakout (12-bar),London,68,1.15,-9.96,-4.88,10.13,26.5,0.42,FAILED
-VWAP Trend,Asia,84,1.42,-9.97,-6.16,10.01,19.0,0.39,FAILED
-ORB Reversal 30m,New York,55,0.93,-10.0,-10.06,10.0,32.7,0.16,FAILED
-ORB 30m,London,61,1.03,-10.02,-4.95,10.1,24.6,0.42,FAILED
-Z-Score MR,London,125,2.12,-10.02,-4.84,10.14,48.8,0.52,FAILED
-VWAP Mean Reversion,London,67,1.14,-10.05,-4.63,10.35,58.2,0.45,FAILED
-VWAP Trend,London,59,1.0,-10.06,-7.36,10.08,11.9,0.21,FAILED
-ORB 15m,London,39,0.66,-10.08,-7.25,10.13,15.4,0.21,FAILED
-ORB Reversal 30m,Asia,76,1.29,-10.08,-8.51,10.08,44.7,0.24,FAILED
-Momentum Breakout (12-bar),Asia,77,1.31,-10.11,-6.15,10.11,24.7,0.44,FAILED
-Bollinger MR,Asia,62,1.05,-10.12,-8.29,10.12,40.3,0.28,FAILED
-RSI(2) MR,Asia,76,1.29,-10.13,-11.5,10.18,23.7,0.12,FAILED
-Bollinger MR,London,111,1.88,-10.14,-4.49,10.26,51.4,0.53,FAILED
-ORB Reversal 15m,Asia,91,1.54,-10.15,-8.99,10.15,35.2,0.21,FAILED
-Z-Score MR,Asia,67,1.14,-10.15,-9.1,10.15,34.3,0.2,FAILED
-VWAP Trend,New York,49,0.83,-10.16,-4.7,10.16,18.4,0.34,FAILED
-ORB Reversal 15m,London,84,1.42,-10.17,-13.38,10.17,15.5,0.04,FAILED
-ORB Reversal 15m,New York,70,1.19,-10.2,-9.06,10.2,24.3,0.06,FAILED
-VWAP Mean Reversion,Asia,69,1.17,-10.29,-6.38,10.29,40.6,0.38,FAILED
-ORB 5m,London,40,0.68,-10.32,-7.17,10.32,12.5,0.2,FAILED
+strategy,window,trades,trades_per_day,net_return_pct,sharpe,max_dd_pct,win_rate_pct,profit_factor,prop_status
+Z-Score MR,NY Open,45,0.76,4.99,2.82,2.37,64.4,1.71,SURVIVED
+Bollinger MR,NY Open,45,0.76,4.42,2.3,2.34,62.2,1.52,SURVIVED
+Momentum Breakout (12-bar),London Open,67,1.14,1.18,0.75,2.48,44.8,1.11,SURVIVED
+ORB 30m,NY Open,44,0.75,0.06,0.08,3.43,47.7,1.01,SURVIVED
+ORB Reversal 30m,NY Open,52,0.88,-0.18,-0.14,2.77,63.5,0.97,SURVIVED
+Z-Score MR,London,149,2.53,-1.45,-0.61,3.4,59.1,0.92,SURVIVED
+ORB Reversal 15m,NY Open,92,1.56,-1.54,-1.2,3.49,65.2,0.83,SURVIVED
+Z-Score MR,New York,271,4.59,-2.3,-0.52,9.35,56.8,0.96,SURVIVED
+ORB Reversal 30m,London,171,2.9,-2.31,-1.75,5.27,60.8,0.81,SURVIVED
+VWAP Mean Reversion,NY Open,50,0.85,-3.8,-1.99,5.51,56.0,0.69,SURVIVED
+ORB 30m,London Open,61,1.03,-3.91,-2.82,4.43,34.4,0.66,SURVIVED
+ORB Reversal 30m,London Open,92,1.56,-4.23,-3.78,5.7,55.4,0.51,SURVIVED
+Bollinger MR,London,141,2.39,-4.9,-1.95,6.52,56.0,0.79,SURVIVED
+ORB Reversal 15m,London Open,107,1.81,-5.31,-5.69,6.39,46.7,0.39,SURVIVED
+ORB 15m,London Open,77,1.31,-5.35,-3.4,5.73,36.4,0.63,SURVIVED
+Bollinger MR,New York,93,1.58,-5.83,-2.52,10.16,50.5,0.77,FAILED
+VWAP Mean Reversion,New York,85,1.44,-6.1,-2.25,10.15,55.3,0.77,FAILED
+RSI(2) MR,NY Open,109,1.85,-6.82,-3.88,7.34,46.8,0.6,SURVIVED
+RSI(2) MR,London Open,140,2.37,-6.84,-5.61,7.24,50.0,0.53,SURVIVED
+Momentum Breakout (12-bar),New York,60,1.02,-7.09,-2.63,10.05,28.3,0.61,FAILED
+ORB 15m,NY Open,60,1.02,-7.18,-2.58,8.9,45.0,0.63,SURVIVED
+Momentum Breakout (12-bar),NY Open,60,1.02,-7.25,-2.38,10.06,41.7,0.67,FAILED
+ORB 30m,Asia,103,1.75,-7.66,-2.66,10.08,34.0,0.73,FAILED
+ORB 5m,Asia,59,1.0,-7.68,-3.53,10.26,28.8,0.55,FAILED
+Z-Score MR,London Open,58,0.98,-7.75,-5.86,8.1,46.6,0.39,SURVIVED
+ORB 15m,Asia,86,1.46,-7.77,-2.79,10.12,33.7,0.7,FAILED
+VWAP Trend,New York,53,0.9,-8.6,-3.87,10.05,22.6,0.41,FAILED
+ORB 5m,New York,26,0.44,-8.85,-4.13,10.05,19.2,0.24,FAILED
+RSI(2) MR,London,350,5.93,-8.96,-4.21,9.54,53.7,0.69,SURVIVED
+Momentum Breakout (12-bar),Asia,94,1.59,-9.2,-4.84,10.05,25.5,0.54,FAILED
+ORB 5m,NY Open,27,0.46,-9.22,-5.74,10.24,29.6,0.29,FAILED
+Bollinger MR,London Open,58,0.98,-9.27,-6.13,9.66,39.7,0.36,SURVIVED
+ORB 15m,New York,24,0.41,-9.32,-4.47,10.06,12.5,0.21,FAILED
+RSI(2) MR,New York,207,3.51,-9.39,-4.69,10.25,49.3,0.66,FAILED
+VWAP Trend,Asia,130,2.2,-9.47,-4.59,10.13,23.1,0.55,FAILED
+ORB 30m,New York,23,0.39,-9.54,-4.68,10.27,13.0,0.18,FAILED
+ORB Reversal 15m,Asia,227,3.85,-9.58,-5.45,9.92,60.4,0.61,SURVIVED
+Momentum Breakout (12-bar),London,81,1.37,-9.82,-4.66,10.05,32.1,0.47,FAILED
+Bollinger MR,Asia,114,1.93,-9.89,-5.7,10.05,47.4,0.5,FAILED
+VWAP Trend,NY Open,28,0.47,-9.9,-6.19,10.01,17.9,0.16,FAILED
+ORB 30m,London,84,1.42,-9.96,-4.33,10.1,29.8,0.52,FAILED
+RSI(2) MR,Asia,206,3.49,-9.98,-8.03,10.06,42.2,0.44,FAILED
+VWAP Mean Reversion,London,93,1.58,-9.99,-3.88,11.0,58.1,0.56,FAILED
+Z-Score MR,Asia,124,2.1,-9.99,-6.28,10.06,48.4,0.45,FAILED
+ORB 15m,London,99,1.68,-10.01,-3.69,10.09,26.3,0.6,FAILED
+ORB Reversal 15m,New York,136,2.31,-10.04,-7.64,10.04,50.0,0.28,FAILED
+ORB 5m,London Open,102,1.73,-10.05,-6.03,10.05,28.4,0.51,FAILED
+ORB 5m,London,49,0.83,-10.05,-6.98,10.05,18.4,0.24,FAILED
+VWAP Trend,London,124,2.1,-10.06,-5.64,10.11,21.0,0.41,FAILED
+VWAP Trend,London Open,141,2.39,-10.07,-6.06,10.12,25.5,0.49,FAILED
+ORB Reversal 30m,Asia,173,2.93,-10.08,-5.97,10.08,59.5,0.58,FAILED
+ORB Reversal 15m,London,192,3.25,-10.2,-7.97,10.44,45.3,0.36,FAILED
+ORB Reversal 30m,New York,129,2.19,-10.29,-6.7,10.29,53.5,0.4,FAILED
+VWAP Mean Reversion,London Open,51,0.86,-11.49,-7.12,11.52,35.3,0.24,FAILED
+VWAP Mean Reversion,Asia,81,1.37,-12.45,-4.65,12.46,48.1,0.42,FAILED

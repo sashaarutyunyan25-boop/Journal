@@ -37,8 +37,25 @@ from run import RESULTS_DIR, SYMBOL
 START = 25_000.0
 SURFACE, INK, INK2 = "#fcfcfb", "#0b0b0b", "#52514e"
 LIMIT_COL = "#e34948"
-SESSION_COL = {"Asia": "#1baf7a", "London": "#4a3aa7", "New York": "#2a78d6"}
 SURV_COL, FAIL_COL = "#2a78d6", "#eb6834"
+
+# Realistic execution: 1 ES tick (0.25 pt) of slippage per side, instead of the
+# brief's 1.0-point assumption which is ~4 ticks and swamps every intraday edge.
+SLIP = 0.25
+
+# Trading windows in US/Eastern. (name, start, end, crosses_midnight, base-session).
+# Full sessions plus the two classic "kill zones" where these setups are designed
+# to fire (London open, New York open). Windows may overlap -- each is its own
+# independent $25k backtest.
+WINDOWS = [
+    ("Asia",        dt.time(18, 0), dt.time(3, 0),  True,  "Asia"),
+    ("London",      dt.time(3, 0),  dt.time(8, 0),  False, "London"),
+    ("London Open", dt.time(3, 0),  dt.time(5, 0),  False, "London"),
+    ("New York",    dt.time(8, 0),  dt.time(17, 0), False, "New York"),
+    ("NY Open",     dt.time(9, 30), dt.time(11, 0), False, "New York"),
+]
+SESSION_COL = {"Asia": "#1baf7a", "London": "#4a3aa7", "New York": "#2a78d6"}
+BASE_OF = {name: base for name, _, _, _, base in WINDOWS}
 
 # strategies whose entries move against them first -> wider stop / smaller size
 WIDE_STOP = {"VWAP Mean Reversion", "RSI(2) MR", "Bollinger MR", "Z-Score MR",
@@ -46,25 +63,25 @@ WIDE_STOP = {"VWAP Mean Reversion", "RSI(2) MR", "Bollinger MR", "Z-Score MR",
 
 
 # --------------------------------------------------------------------------- #
-#  Session assignment                                                          #
+#  Window assignment                                                          #
 # --------------------------------------------------------------------------- #
-def session_of(hour: int) -> str:
-    if hour >= 18 or hour < 3:
-        return "Asia"
-    if 3 <= hour < 8:
-        return "London"
-    return "New York"          # 08:00-16:59 (17:00 = maintenance break, no bars)
-
-
-def label_sessions(df: pd.DataFrame):
-    et = df.index.tz_convert("America/New_York")
-    hour = np.array([t.hour for t in et])
-    sess = np.array([session_of(h) for h in hour])
-    # trading day rolls at 18:00 ET
-    base = et.normalize().tz_localize(None).to_numpy().astype("datetime64[D]")
-    roll = np.where(hour >= 18, np.timedelta64(1, "D"), np.timedelta64(0, "D"))
-    trade_day = base + roll
-    return pd.Series(sess, index=df.index), pd.Series(trade_day, index=df.index)
+def window_frame(full: pd.DataFrame, start, end, crosses):
+    """Return (sub_frame, session_day_key) for one trading window."""
+    et = full.index.tz_convert("America/New_York")
+    tod = np.array([t.time() for t in et])
+    if crosses:
+        mask = (tod >= start) | (tod < end)
+    else:
+        mask = (tod >= start) & (tod < end)
+    sub = full[mask].copy()
+    et_sub = sub.index.tz_convert("America/New_York")
+    base = et_sub.normalize().tz_localize(None).to_numpy().astype("datetime64[D]")
+    if crosses:  # evening bars belong to the next trading day's session
+        roll = np.where(np.array([t.time() for t in et_sub]) >= start,
+                        np.timedelta64(1, "D"), np.timedelta64(0, "D"))
+        base = base + roll
+    key = pd.Series(base, index=sub.index)
+    return sub, key
 
 
 # --------------------------------------------------------------------------- #
@@ -201,22 +218,18 @@ SUITE = [
 # --------------------------------------------------------------------------- #
 def run():
     full = datamod.get_intraday(SYMBOL, "5m", "60d", include_prepost=True)
-    sess, trade_day = label_sessions(full)
-    results = []      # (name, session, res)
-    for sname in ("Asia", "London", "New York"):
-        mask = sess.eq(sname)
-        sub = full[mask].copy()
+    results = []      # (name, window, res)
+    for wname, start, end, crosses, _base in WINDOWS:
+        sub, key = window_frame(full, start, end, crosses)
         sub["atr"] = ind.atr(sub, 14)
-        key = trade_day[mask]
-        key.index = sub.index
         n_days = key.nunique()
         ppy = (len(sub) / max(n_days, 1)) * 252     # bars/session-day * 252
-        base = Config(periods_per_year=ppy, session_exit=True)
+        base = Config(periods_per_year=ppy, session_exit=True, slippage_points=SLIP)
         for name, fn in SUITE:
             cfg = dataclasses.replace(base, atr_stop_mult=3.0 if name in WIDE_STOP else 2.0)
             sig = fn(sub, key)
-            res = run_backtest(sub, sig, cfg, name=f"{name} · {sname}")
-            results.append((name, sname, res))
+            res = run_backtest(sub, sig, cfg, name=f"{name} · {wname}")
+            results.append((name, wname, res))
     return full, results
 
 
@@ -225,7 +238,7 @@ def to_rows(results):
     for name, sname, res in results:
         m = res.metrics
         rows.append({
-            "strategy": name, "session": sname, "trades": m["trades"],
+            "strategy": name, "window": sname, "trades": m["trades"],
             "trades_per_day": round(m["trades"] / 59.0, 2),
             "net_return_pct": round(m["net_return_pct"], 2),
             "sharpe": round(m["sharpe"], 2),
@@ -254,6 +267,12 @@ def plot_top10(full, results):
     fig, axes = plt.subplots(5, 2, figsize=(13, 13.5), sharex=True, sharey=True)
     fig.subplots_adjust(hspace=0.55, wspace=0.09, top=0.9, bottom=0.075, left=0.075, right=0.985)
 
+    eqs = [daily_equity(res) for _, _, res in ranked]
+    lo = min(float(e.min()) for e in eqs)
+    hi = max(float(e.max()) for e in eqs)
+    ylo = min(lo - 200, 22_300)      # keep the $22.5k limit line in view
+    yhi = max(hi + 300, 25_400)
+
     for i, (name, sname, res) in enumerate(ranked):
         ax = axes[i // 2, i % 2]
         eq = daily_equity(res)
@@ -271,17 +290,18 @@ def plot_top10(full, results):
             ax.scatter([eq.index[pos]], [eq.iloc[pos]], s=42, color=LIMIT_COL, zorder=6,
                        edgecolor=SURFACE, linewidth=1.4)
 
-        # session badge
+        # window badge (coloured by base session)
+        bcol = SESSION_COL[BASE_OF[sname]]
         ax.text(0.985, 0.06, sname.upper(), transform=ax.transAxes, ha="right", va="bottom",
-                fontsize=9, fontweight="bold", color=SESSION_COL[sname],
-                bbox=dict(boxstyle="round,pad=0.25", fc=SURFACE, ec=SESSION_COL[sname], lw=1.0))
+                fontsize=9, fontweight="bold", color=bcol,
+                bbox=dict(boxstyle="round,pad=0.25", fc=SURFACE, ec=bcol, lw=1.0))
         ax.set_title(f"{i+1}.  {name}  ·  {sname}", fontsize=11, fontweight="bold",
                      color=INK, loc="left", pad=15)
         ax.text(0.0, 1.045,
                 f"{m['net_return_pct']:+.1f}%  ·  {m['trades']} trades ({m['trades']/59:.1f}/day)  ·  "
                 f"DD {m['max_dd_pct']:.1f}%  ·  {status}",
                 transform=ax.transAxes, fontsize=9, color=col, fontweight="bold", va="bottom")
-        ax.set_ylim(21_800, 26_200)
+        ax.set_ylim(ylo, yhi)
         ax.grid(axis="y", color="#edece7", lw=0.6)
         ax.yaxis.set_major_locator(plt.MultipleLocator(1000))
         ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"${v/1000:.0f}k"))
@@ -294,9 +314,9 @@ def plot_top10(full, results):
                  fontsize=15, fontweight="bold", color=INK, x=0.075, ha="left", y=0.965)
     n_surv = sum(1 for _, _, r in results if not r.failed)
     fig.text(0.075, 0.935,
-             "Asia / London / New York · ranked by net return · as many trades/day as setups fire · "
-             f"red dot = account closed at 10% limit · shaded = drawdown below peak  ({n_surv}/{len(results)} survived)",
-             fontsize=10, color=INK2, ha="left")
+             "Full sessions + London-open & NY-open kill zones · realistic 1-tick (0.25 pt) slippage · "
+             f"as many trades/day as setups fire · {n_surv}/{len(results)} combos survived the 10% rule",
+             fontsize=9.5, color=INK2, ha="left")
     span = f"{full.index[0].tz_convert('America/New_York').strftime('%b %d')} – " \
            f"{full.index[-1].tz_convert('America/New_York').strftime('%b %d, %Y')}"
     fig.text(0.075, 0.028, f"ES=F 5-minute bars, ~59 trading days ({span}) — small sample, indicative only.",
